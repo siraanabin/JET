@@ -1,8 +1,10 @@
 {
-  "versionCode": 384,
-  "versionName": "0.9.41",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.41/app-universal-release.apk",
+  "versionCode": 385,
+  "versionName": "0.9.42",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.42/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.42 (versionCode 385)",
+    "Made the Poweramp-style music player animations unmissable: beat-pulsing artwork with glow, live spectrum visualizer bars over the artwork while playing, bounce track-change animation, glowing seekbar and breathing player background",
     "Bumped app version to 0.9.41 (versionCode 384)",
     "Added Poweramp-style animations to the music player: smooth player entrance, artwork scale-in and glow, track-change slide/fade, spinning mini-player artwork, pulsing play button and tactile control feedback",
     "Bumped app version to 0.9.40 (versionCode 383)",
