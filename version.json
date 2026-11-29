@@ -1,8 +1,10 @@
 {
-  "versionCode": 386,
-  "versionName": "0.9.43",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.43/app-universal-release.apk",
+  "versionCode": 387,
+  "versionName": "0.9.44",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.44/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.44 (versionCode 387)",
+    "Premium music player redesign: ambient blurred artwork background, glass controls, gradient seekbar, larger play button with buffering spinner ring, clean full-frame crossfading thumbnail with shimmer + EQ-bar loading, glass queue drawer and mini player",
     "Bumped app version to 0.9.43 (versionCode 386)",
     "Music player animations now follow the song: artwork pulse and visualizer bars are driven by the live playback position (interpolated between native 100ms progress updates), freezing on pause and shifting on seek, with a stable per-track tempo",
     "Bumped app version to 0.9.42 (versionCode 385)",
