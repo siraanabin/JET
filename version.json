@@ -1,8 +1,10 @@
 {
-  "versionCode": 388,
-  "versionName": "0.9.45",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.45/app-universal-release.apk",
+  "versionCode": 389,
+  "versionName": "0.9.46",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.46/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.46 (versionCode 389)",
+    "New album-style music player replacing the dial design: blurred-artwork background, swipeable cover carousel, gold waveform seek bar, in-player track list with animated EQ for the current track, and a new statue-style placeholder artwork",
     "Bumped app version to 0.9.45 (versionCode 388)",
     "New music player: the old music player was fully removed and replaced with a dial-style player in a deep-blue design — circular queue dial with a glowing arc seek ring and prev/current/next labels around the ring, redesigned now-playing screen with a glowing play button, full playlist screen with live search and a highlighted current track, and a floating mini player pill",
     "Bumped app version to 0.9.44 (versionCode 387)",
