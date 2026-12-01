@@ -1110,8 +1110,8 @@
           { id: 'vid-480', group: 'video', name: 'Fast (480p)', desc: 'Normal quality for quick play', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 480, compact: false, available: null },
           { id: 'vid-720', group: 'video', name: 'High quality (720p)', desc: 'HD clear view', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 720, compact: false, available: null },
           { id: 'vid-1080', group: 'video', name: 'High quality (1080p)', desc: 'Full HD details for full screen play', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 1080, compact: true, available: null },
-          { id: 'vid-2k', group: 'video', name: 'High quality (2K)', desc: 'Quad HD 1440p details', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 1440, compact: false, available: null },
-          { id: 'vid-4k', group: 'video', name: 'High quality (4K)', desc: 'Ultra HD 2160p details', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 2160, compact: false, available: null }
+          { id: 'vid-2k', group: 'video', name: 'High quality (2K)', desc: 'Quad HD 1440p details', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 1440, compact: true, available: null },
+          { id: 'vid-4k', group: 'video', name: 'High quality (4K)', desc: 'Ultra HD 2160p details', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 2160, compact: true, available: null }
         ],
         activeDownloads: [],
         doneDownloads: (() => { try { const cached = JSON.parse(localStorage.getItem('jet-done-downloads-v1') || '[]'); return Array.isArray(cached) ? cached.map(({ telemetrySummary, telemetryDisplay, ...item }) => item) : []; } catch (_) { return []; } })(),

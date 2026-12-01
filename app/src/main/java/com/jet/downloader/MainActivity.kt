@@ -2348,9 +2348,15 @@ class MainActivity : AppCompatActivity() {
             actualVideos.groupBy { videoResolutionId(shortSide(it.width, it.height)) }
                 .filterKeys { it.isNotBlank() }
                 .forEach { (id, candidates) ->
+                    // At 4K, prefer the VP9/webm stream over AV1/mp4 at the same
+                    // height: VP9 decodes on devices without AV1 hardware support,
+                    // so the downloaded file stays playable in-app.
+                    val preferWebm = id == "vid-4k"
                     val video = candidates.maxWithOrNull(
                         compareBy<org.schabi.newpipe.extractor.stream.VideoStream>(
-                            { shortSide(it.width, it.height) }, { it.bitrate }
+                            { shortSide(it.width, it.height) },
+                            { if (preferWebm && it.format?.suffix.equals("webm", ignoreCase = true)) 1 else 0 },
+                            { it.bitrate }
                         )
                     ) ?: return@forEach
                     val short = shortSide(video.width, video.height)
@@ -2437,8 +2443,8 @@ class MainActivity : AppCompatActivity() {
                 onUpdate(snapshot())
             }
 
-            val priority = pending.filter { it.audio || it.id in setOf("vid-1080", "vid-720", "vid-480") }
-            val lazy = pending.filterNot { it.audio || it.id in setOf("vid-1080", "vid-720", "vid-480") }
+            val priority = pending.filter { it.audio || it.id in setOf("vid-4k", "vid-2k", "vid-1080", "vid-720", "vid-480") }
+            val lazy = pending.filterNot { it.audio || it.id in setOf("vid-4k", "vid-2k", "vid-1080", "vid-720", "vid-480") }
             resolveBatch(priority)
             resolveBatch(lazy)
             snapshot()
@@ -2727,12 +2733,20 @@ class MainActivity : AppCompatActivity() {
                         // Resolve only the selected itag or exact requested height.
                         // youtubedl-android injects its bundled
                         // --ffmpeg-location automatically; do not override that path.
-                        val strictSelector = "bestvideo[height=${maxHeight}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height=${maxHeight}]+bestaudio/best[height=${maxHeight}]"
+                        val strictSelector = "bestvideo[height=${maxHeight}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height=${maxHeight}]+bestaudio/bestvideo[height<=${maxHeight}]+bestaudio/best[height<=${maxHeight}]"
                         // If the selected itag is unavailable, fail instead of silently changing quality.
                         val formatSelector = if (selectedItag > 0) "$selectedItag+bestaudio" else strictSelector
                         request.addOption("-f", formatSelector)
-                        request.addOption("--merge-output-format", "mp4")
-                        request.addOption("--remux-video", "mp4")
+                        // Container choice: the exact-height alternatives stay
+                        // first, but at 2K/4K the generic fallback is typically
+                        // VP9/webm, which external players handle poorly inside
+                        // MP4. MKV carries both VP9 and AV1 cleanly, so merge
+                        // high-resolution maxHeight-route downloads to MKV.
+                        // The itag route (codec not known in this scope) and
+                        // <=1080p keep MP4 exactly as before.
+                        val mergeFormat = if (selectedItag <= 0 && maxHeight >= 1440) "mkv" else "mp4"
+                        request.addOption("--merge-output-format", mergeFormat)
+                        request.addOption("--remux-video", mergeFormat)
                         if (includeSubtitles || downloadPrefs.saveSubtitles) {
                             request.addOption("--write-auto-subs")
                             request.addOption("--sub-lang", "en.*")
@@ -3287,7 +3301,13 @@ class MainActivity : AppCompatActivity() {
                     candidates.firstOrNull { it.getItag() == selectedItag }
                 } else {
                     candidates.filter { it.getHeight() == maxHeight }
-                        .sortedByDescending { it.format?.suffix.equals("mp4", ignoreCase = true) }
+                        .sortedByDescending {
+                            // At 4K prefer VP9/webm over AV1/mp4 so the merged
+                            // file plays on devices without AV1 hardware
+                            // decoding; below 4K keep MP4 first, as before.
+                            if (maxHeight >= 2160) it.format?.suffix.equals("webm", ignoreCase = true)
+                            else it.format?.suffix.equals("mp4", ignoreCase = true)
+                        }
                         .firstOrNull()
                 } ?: return fallback("stream_not_found")
                 check(selected.getItag() > 0) { "Selected video stream has no valid itag" }

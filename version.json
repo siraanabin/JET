@@ -1,8 +1,10 @@
 {
-  "versionCode": 389,
-  "versionName": "0.9.46",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.46/app-universal-release.apk",
+  "versionCode": 390,
+  "versionName": "0.9.47",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.47/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.47 (versionCode 390)",
+    "4K downloads improved: 2K and 4K options now appear directly in the main quality list when a video offers them instead of hiding under more formats, high-resolution downloads degrade gracefully instead of failing on non-standard heights, and 4K downloads prefer the widely playable VP9 stream merged into an MKV file so they play on more devices",
     "Bumped app version to 0.9.46 (versionCode 389)",
     "New album-style music player replacing the dial design: blurred-artwork background, swipeable cover carousel, gold waveform seek bar, in-player track list with animated EQ for the current track, and a new statue-style placeholder artwork",
     "Bumped app version to 0.9.45 (versionCode 388)",
