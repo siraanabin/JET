@@ -2106,6 +2106,10 @@
       };
 
       window.onNativeClipboardUrl = function (url) {
+        // Item 2 (v0.9.74): defence in depth — never auto-detect or
+        // auto-paste while the Settings toggle is OFF. (Native now
+        // gates the delivery too; this keeps the page safe on its own.)
+        if (!state.clipboardAutoDetect) return;
         console.log("Clipboard URL received: " + String(url || ""));
         if (typeof url !== 'string') return;
         const normalizedUrl = url.toLowerCase();
@@ -2674,20 +2678,75 @@
         renderLibrary();
       };
 
-      window.onNativeLibraryItemDeleted = function (filePath) {
-        state.doneDownloads = state.doneDownloads.filter((item) => item.filePath !== filePath);
+      // Item 10 (v0.9.74): deletes used to re-render the whole grid
+      // per file (and native re-scanned the device on top of that).
+      // Now callbacks are coalesced: cards fade immediately, then a
+      // single flush removes the items from state and cuts their
+      // cards out of the DOM in place — no full re-render. Batch
+      // delete therefore costs one pass, not one per file.
+      var libPendingDeletedPaths = [];
+      var libDeleteFlushTimer = null;
+      function libFlushDeletedItems() {
+        libDeleteFlushTimer = null;
+        const paths = libPendingDeletedPaths;
+        libPendingDeletedPaths = [];
+        if (!paths.length) return;
+        const pathSet = new Set(paths);
+        state.doneDownloads = state.doneDownloads.filter((item) => !pathSet.has(item.filePath));
         renderDownloads();
+        state.library = state.library.filter((item) => !pathSet.has(item.filePath));
+        state.libraryDataRevision++;
+        libraryFilteredCacheKey = '';
+        try { localStorage.setItem('jet-library-snapshot-v1', JSON.stringify(state.library.slice(0, 500))); } catch (_) {}
+        paths.forEach((p) => { if (typeof libSelectedPaths !== 'undefined') libSelectedPaths.delete(p); });
         const container = $('library-items-container');
-        const card = Array.from(container.querySelectorAll('[data-file-path]')).find((node) => node.dataset.filePath === filePath);
-        if (card) { card.style.transition = 'opacity 170ms ease, transform 170ms ease'; card.style.opacity = '0'; card.style.transform = 'scale(.96)'; }
-        setTimeout(() => {
-          state.library = state.library.filter((item) => item.filePath !== filePath);
-          state.libraryDataRevision++;
-          libraryFilteredCacheKey = '';
-          try { localStorage.setItem('jet-library-snapshot-v1', JSON.stringify(state.library.slice(0, 500))); } catch (_) {}
-          renderLibrary();
-          $('library-location-label').textContent = 'Device media · ' + state.library.length + ' files';
-        }, card ? 175 : 0);
+        const tab = state.libTab || 'ALL';
+        const albumsMode = tab === 'ALBUM' && !state.libAlbum;
+        let surgeryOk = false;
+        if (container && !albumsMode) {
+          try {
+            paths.forEach((p) => {
+              const card = Array.from(container.querySelectorAll('[data-lib-card]')).find((node) => node.dataset.filePath === p);
+              if (card) card.remove();
+              const marker = 'data-file-path="' + libEsc(p) + '"';
+              const idx = libPendingEntries.findIndex((html) => typeof html === 'string' && html.indexOf(marker) !== -1);
+              if (idx !== -1) {
+                libPendingEntries.splice(idx, 1);
+                if (idx < libPendingOffset) libPendingOffset = Math.max(0, libPendingOffset - 1);
+              }
+            });
+            // Backfill the grid from the pending tail so a delete
+            // does not leave a hole in the first screenful.
+            const sentinel = container.querySelector('[data-lib-reveal-sentinel]');
+            while (libPendingOffset < libPendingEntries.length &&
+                   container.querySelectorAll('[data-lib-card]').length < Math.min(30, libPendingEntries.length)) {
+              const template = document.createElement('template');
+              template.innerHTML = libPendingEntries[libPendingOffset];
+              if (sentinel) container.insertBefore(template.content, sentinel);
+              else container.appendChild(template.content);
+              libPendingOffset++;
+            }
+            if (sentinel && libPendingOffset >= libPendingEntries.length) sentinel.remove();
+            delete container.dataset.renderKey;
+            libObserveThumbRequests(container);
+            libUpdateSelectBar();
+            surgeryOk = true;
+          } catch (_) { surgeryOk = false; }
+        }
+        if (!surgeryOk) renderLibrary();
+        $('library-item-count').textContent = state.library.length + ' files';
+        $('library-location-label').textContent = 'Device media · ' + state.library.length + ' files';
+      }
+      window.onNativeLibraryItemDeleted = function (filePath) {
+        if (!filePath) return;
+        if (!libPendingDeletedPaths.includes(filePath)) libPendingDeletedPaths.push(filePath);
+        const container = $('library-items-container');
+        if (container) {
+          const card = Array.from(container.querySelectorAll('[data-lib-card]')).find((node) => node.dataset.filePath === filePath);
+          if (card) { card.style.transition = 'opacity 170ms ease, transform 170ms ease'; card.style.opacity = '0'; card.style.transform = 'scale(.96)'; }
+        }
+        if (libDeleteFlushTimer) clearTimeout(libDeleteFlushTimer);
+        libDeleteFlushTimer = setTimeout(libFlushDeletedItems, 240);
       };
 
       window.onNativeLibraryScanFailed = function (message) {

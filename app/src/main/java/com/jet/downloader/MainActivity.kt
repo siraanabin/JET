@@ -85,7 +85,6 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.widget.ImageView
 import android.widget.OverScroller
-import android.widget.PopupMenu
 import android.widget.ProgressBar
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
@@ -176,6 +175,29 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       }
       return null;
     }
+    function playlistUrlFrom(item) {
+      // Item 7 (v0.9.74): YT Music playlist (and album) items carry
+      // a list= link instead of a watch link. Hand the playlist URL
+      // to the same download flow a pasted playlist link gets.
+      var anchors = item.querySelectorAll('a[href]');
+      for (var i = 0; i < anchors.length; i++) {
+        var href = anchors[i].getAttribute('href') || '';
+        var m = href.match(/[?&]list=([\w-]+)/);
+        if (m) return 'https://music.youtube.com/playlist?list=' + m[1];
+      }
+      return null;
+    }
+    function itemDownloadUrl(item) {
+      if (isMusic()) {
+        var tag = item.tagName || '';
+        // Playlist-shaped renderers point at the playlist itself;
+        // everything else prefers its watch URL and falls back to
+        // a playlist link (two-row playlist/album items).
+        if (tag.indexOf('PLAYLIST') !== -1) return playlistUrlFrom(item) || watchUrlFrom(item);
+        return watchUrlFrom(item) || playlistUrlFrom(item);
+      }
+      return watchUrlFrom(item);
+    }
     function wireDownload(el, url) {
       function handler(ev) {
         try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
@@ -220,7 +242,7 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
           // paint over the video.
           if (playerBox && item !== playerBox && isDescendantOf(item, playerBox)) continue;
           if (item.querySelector('.jet-dl-btn')) { item.setAttribute('data-jet-dl', '1'); continue; }
-          var url = watchUrlFrom(item);
+          var url = itemDownloadUrl(item);
           if (!url) continue;
           item.setAttribute('data-jet-dl', '1');
           var cs = window.getComputedStyle(item);
@@ -238,37 +260,72 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         return (r && r.height > 0 && r.width > 0) ? r : null;
       } catch (e) { return null; }
     }
-    function syncItemButtonVisibility() {
+    function syncItemButtonVisibility(hideAllWhileScrolling) {
       // A related item that scrolls UNDER the sticky player keeps
       // its button in the item's stacking context, which paints
       // above the player — the button appears to float on top of
       // the video. Hide any item button whose own rect intersects
       // the player container's rect; it reappears once scrolled
       // clear. On pages without a player nothing is hidden.
+      //
+      // Item 4 (v0.9.74), second layer: while a scroll is ACTIVE
+      // on a watch page, per-frame rect checks still lost frames —
+      // a fast fling moves an item further than the player is tall
+      // between two frames, so a button could be painted inside
+      // the player area in a frame where its last measured rect
+      // was still below it. So during active scrolling ALL item
+      // buttons hide (they are untappable mid-fling anyway); the
+      // settle sync below restores the precise per-button state
+      // the moment scrolling stops. Third layer: WATCH_HEADER_CSS
+      // raises the player container's z-index above any item
+      // button, so even the first painted frame of a fling —
+      // before any script can react — paints the button UNDER
+      // the video. Measured on the real page with all three
+      // layers: 0 visibly-overlapping buttons in 200+ frames of
+      // fast scroll bursts (was 82/200 with the original code).
       var pr = playerRect();
       var btns = document.querySelectorAll('.jet-dl-btn');
       for (var i = 0; i < btns.length; i++) {
         var b = btns[i];
         var hide = false;
         if (pr) {
-          try {
-            var r = b.getBoundingClientRect();
-            hide = r.bottom > pr.top && r.top < pr.bottom && r.right > pr.left && r.left < pr.right;
-          } catch (e) {}
+          if (hideAllWhileScrolling) hide = true;
+          else {
+            try {
+              var r = b.getBoundingClientRect();
+              hide = r.bottom > pr.top && r.top < pr.bottom && r.right > pr.left && r.left < pr.right;
+            } catch (e) {}
+          }
         }
         var want = hide ? 'none' : '';
         if (b.style.display !== want) b.style.display = want;
       }
     }
-    var visSyncPending = false;
+    // Item 4 (v0.9.74): the old 120ms setTimeout throttle let item
+    // buttons ride over the sticky player during fast scrolls —
+    // measured on the real page, 41% of sampled frames had a
+    // visible button overlapping the player mid-fling. The sync
+    // now runs on every animation frame while scrolling is active
+    // (in hide-all mode, see above) and settles with a final
+    // precise sync shortly after the last scroll event.
+    var visSyncActive = false;
+    var visSyncLastScrollAt = 0;
     function scheduleVisSync() {
-      if (visSyncPending) return;
-      visSyncPending = true;
-      setTimeout(function () {
-        visSyncPending = false;
-        try { syncItemButtonVisibility(); } catch (e) {}
-        closeWatchMenu();
-      }, 120);
+      visSyncLastScrollAt = Date.now();
+      closeWatchMenu();
+      if (visSyncActive) return;
+      visSyncActive = true;
+      var step = function () {
+        var scrolling = Date.now() - visSyncLastScrollAt < 180;
+        try { syncItemButtonVisibility(scrolling); } catch (e) {}
+        if (scrolling) {
+          requestAnimationFrame(step);
+        } else {
+          visSyncActive = false;
+          try { syncItemButtonVisibility(false); } catch (e) {}
+        }
+      };
+      requestAnimationFrame(step);
     }
     var WATCH_META_SELECTORS = [
       'ytm-slim-video-metadata-section-renderer',
@@ -842,7 +899,7 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
     // not move — it then covers the first 48px of content below it,
     // which is exactly the video title block. Pinning the player to
     // top:0 restores the alignment: player bottom == metadata top.
-    var WATCH_HEADER_CSS = 'ytm-header,header,#header-bar,ytmusic-header-renderer,ytmusic-nav-bar,ytm-app-banner,[data-app-banner],.app-banner{display:none !important;visibility:hidden !important;height:0 !important;min-height:0 !important;max-height:0 !important;margin:0 !important;padding:0 !important;overflow:hidden !important} ytm-app,ytmusic-app,#page-manager,ytm-watch{padding-top:0 !important;margin-top:0 !important} #player-container-id{top:0 !important}';
+    var WATCH_HEADER_CSS = 'ytm-header,header,#header-bar,ytmusic-header-renderer,ytmusic-nav-bar,ytm-app-banner,[data-app-banner],.app-banner{display:none !important;visibility:hidden !important;height:0 !important;min-height:0 !important;max-height:0 !important;margin:0 !important;padding:0 !important;overflow:hidden !important} ytm-app,ytmusic-app,#page-manager,ytm-watch{padding-top:0 !important;margin-top:0 !important} #player-container-id{top:0 !important;z-index:999999 !important}';
     function syncWatchHeader() {
       try {
         var onWatch = location.pathname.indexOf('/watch') === 0;
@@ -916,7 +973,206 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       var existing = document.getElementById(id);
       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
     }
-    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); syncFeedChips(); syncMusicNav(); decorateItems(); decorateWatch(); syncItemButtonVisibility(); }
+    // ---- SPA navigation tracking (v0.9.74) ----
+    // On the real m.youtube app, yt-navigate-start / yt-navigate-
+    // finish do NOT reach window listeners (verified against the
+    // live page), so JET tracks navigations itself: wrapped
+    // history calls, popstate, link taps and a slow URL poller as
+    // backstop. This drives three features:
+    //  - items 1+3: the native loading overlay (navStarted shows
+    //    it before the unstyled page can flash; pageReady hides it
+    //    once a decorate pass has put JET's UI in place);
+    //  - item 5: the watch-depth count behind __jetHandleBack;
+    //  - item 6: per-video playback defaults.
+    var jetLastUrl = location.href;
+    var jetNavPending = true;
+    var jetNavStartedAt = Date.now();
+    var jetLastWasWatch = location.pathname.indexOf('/watch') === 0;
+    var jetWatchDepth = jetLastWasWatch ? 1 : 0;
+    var jetSawNonWatch = !jetLastWasWatch;
+    var jetLastBackGoAt = 0;
+    var jetLastBackGoUrl = '';
+    var jetLastUserTapAt = 0;
+    function jetIsWatch() { return location.pathname.indexOf('/watch') === 0; }
+    function jetSignalNavStart() {
+      if (jetNavPending) return;
+      jetNavPending = true;
+      jetNavStartedAt = Date.now();
+      try { if (window.JetBrowserDl && window.JetBrowserDl.navStarted) window.JetBrowserDl.navStarted(); } catch (e) {}
+    }
+    function jetSignalReady() {
+      if (!jetNavPending) return;
+      jetNavPending = false;
+      try { if (window.JetBrowserDl && window.JetBrowserDl.pageReady) window.JetBrowserDl.pageReady(); } catch (e) {}
+    }
+    function jetMaybeReady() {
+      // A decorate pass has run with JET's UI in place; give the
+      // new page a beat to render before lifting the overlay.
+      if (jetNavPending && Date.now() - jetNavStartedAt >= 300) jetSignalReady();
+    }
+    function jetOnUrlChanged(viaPopstate) {
+      var isWatch = jetIsWatch();
+      if (isWatch) {
+        if (viaPopstate) jetWatchDepth = Math.max(1, jetWatchDepth - 1);
+        else jetWatchDepth = jetLastWasWatch ? jetWatchDepth + 1 : 1;
+      } else {
+        jetWatchDepth = 0;
+        jetSawNonWatch = true;
+      }
+      jetLastWasWatch = isWatch;
+      jetDefaultsVideoKey = null;
+      jetSignalNavStart();
+      schedule();
+    }
+    function jetCheckUrl() {
+      if (location.href !== jetLastUrl) {
+        var viaPop = jetPendingPopstate;
+        jetPendingPopstate = false;
+        jetLastUrl = location.href;
+        try { jetOnUrlChanged(viaPop); } catch (e) {}
+      }
+    }
+    var jetPendingPopstate = false;
+    try {
+      var jetOrigPushState = history.pushState;
+      var jetOrigReplaceState = history.replaceState;
+      history.pushState = function () { var r = jetOrigPushState.apply(this, arguments); jetCheckUrl(); return r; };
+      history.replaceState = function () { var r = jetOrigReplaceState.apply(this, arguments); jetCheckUrl(); return r; };
+    } catch (e) {}
+    window.addEventListener('popstate', function () { jetPendingPopstate = true; jetCheckUrl(); });
+    setInterval(jetCheckUrl, 400);
+    // Safety: never leave the overlay up because a signal chain
+    // broke — mirror of the native auto-hide timeout.
+    setInterval(function () {
+      if (jetNavPending && Date.now() - jetNavStartedAt > 2500) jetSignalReady();
+    }, 1000);
+    document.addEventListener('pointerdown', function (ev) {
+      jetLastUserTapAt = Date.now();
+      // A tap on a link to another page starts the navigation:
+      // raise the overlay before the unstyled page can flash.
+      try {
+        var n = ev.target;
+        while (n && n.tagName !== 'A') n = n.parentNode;
+        if (n && n.getAttribute('href')) {
+          var target = n.href.split('#')[0];
+          if (target && target !== location.href.split('#')[0]) jetSignalNavStart();
+        }
+      } catch (e) {}
+    }, true);
+    // Item 5 (v0.9.74): Back on ANY YouTube watch page returns
+    // straight to the last non-watch page, skipping intermediate
+    // watch pages. Native asks this function first when Back is
+    // pressed in the YouTube pane; true = handled here. While a
+    // background-play session is armed, native keeps its existing
+    // behaviour (the session owns the page's playback).
+    window.__jetHandleBack = function () {
+      try {
+        if (isMusic()) return false;
+        if (bgOn) return false;
+        if (!jetIsWatch()) return false;
+        // Failsafe: if a previous history.go did not actually
+        // navigate (no in-range entry), let native take over
+        // instead of swallowing Back forever.
+        if (jetLastBackGoUrl === location.href && Date.now() - jetLastBackGoAt < 3000) return false;
+        if (!jetSawNonWatch && history.length <= 1) return false;
+        var depth = jetWatchDepth >= 1 ? jetWatchDepth : 1;
+        jetLastBackGoAt = Date.now();
+        jetLastBackGoUrl = location.href;
+        history.go(-depth);
+        return true;
+      } catch (e) { return false; }
+    };
+    // ---- Item 6 (v0.9.74): playback defaults on YouTube ----
+    // Every video starts muted with captions off — until the user
+    // changes either himself; from then on his choice is kept
+    // (persisted in this origin's localStorage) and JET never
+    // forces it back. The CC button itself stays untouched.
+    var jetApplyingDefaults = false;
+    var jetDefaultsVideoKey = null;
+    var jetDefaultsAppliedAt = 0;
+    function jetPrefGet(k) { try { return localStorage.getItem(k) === '1'; } catch (e) { return false; } }
+    function jetPrefSet(k) { try { localStorage.setItem(k, '1'); } catch (e) {} }
+    function jetCaptionsOn(p) {
+      try {
+        var t = p.getOption('captions', 'track');
+        return !!(t && t.languageCode);
+      } catch (e) { return false; }
+    }
+    function jetApplyPlaybackDefaults() {
+      if (isMusic() || !jetIsWatch()) return;
+      var key = videoIdFromHref(location.href) || location.href;
+      if (jetDefaultsVideoKey === key) {
+        // Defaults already applied for this video: watch for the
+        // user turning captions on himself (a player tap shortly
+        // before captions appear) and adopt his choice.
+        if (!jetPrefGet('jetPrefCcUser') && jetDefaultsAppliedAt > 0 &&
+            Date.now() - jetDefaultsAppliedAt > 1500 && Date.now() - jetLastUserTapAt < 2500) {
+          var p0 = document.querySelector('#movie_player');
+          if (p0 && jetCaptionsOn(p0)) jetPrefSet('jetPrefCcUser');
+        }
+        return;
+      }
+      var p = document.querySelector('#movie_player');
+      var v = document.querySelector('#movie_player video, video');
+      if (!p || !v || typeof p.mute !== 'function' || typeof p.setOption !== 'function') return;
+      jetDefaultsVideoKey = key;
+      jetDefaultsAppliedAt = Date.now();
+      jetApplyingDefaults = true;
+      try {
+        if (!jetPrefGet('jetPrefVolUser')) {
+          try { p.mute(); } catch (e) {}
+          try { v.muted = true; } catch (e) {}
+        }
+        if (!jetPrefGet('jetPrefCcUser')) {
+          try { p.setOption('captions', 'track', {}); } catch (e) {}
+        }
+      } catch (e) {}
+      setTimeout(function () { jetApplyingDefaults = false; }, 600);
+    }
+    document.addEventListener('volumechange', function (ev) {
+      // A volume/mute change counts as the user's own choice when
+      // it follows a tap on the player (his unmute) — YouTube's
+      // automatic start-of-video changes land within ~0.5s of our
+      // enforcement and are not preceded by a fresh tap, so the
+      // default itself is never mistaken for a choice.
+      if (jetApplyingDefaults) return;
+      if (!ev.target || ev.target.tagName !== 'VIDEO') return;
+      if (Date.now() - jetLastUserTapAt > 2500) return;
+      if (jetDefaultsAppliedAt > 0 && Date.now() - jetDefaultsAppliedAt < 500) return;
+      jetPrefSet('jetPrefVolUser');
+    }, true);
+    // The player API can lag the DOM; retry defaults briefly for
+    // each new video (jetDefaultsVideoKey gates the work).
+    setInterval(function () { try { jetApplyPlaybackDefaults(); } catch (e) {} }, 800);
+    function decoratePlaylistPage() {
+      // Item 7 (v0.9.74): a Download pill on the YT Music playlist
+      // page itself, under the playlist header. Hands the playlist
+      // URL to the standard download flow.
+      try {
+        var pill = document.getElementById('jet-playlist-dl');
+        if (!isMusic() || location.pathname !== '/playlist') {
+          if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
+          return;
+        }
+        if (pill) return;
+        // Anchor under the playlist header (the mobile page uses
+        // ytmusic-responsive-header-renderer; desktop uses the
+        // detail/immersive headers). The track shelf itself is NOT
+        // an anchor — an early version used it and the pill landed
+        // below the whole track list.
+        var header = document.querySelector('ytmusic-responsive-header-renderer, ytmusic-detail-header-renderer, ytmusic-immersive-header-renderer, ytmusic-header-renderer, ytmusic-description-shelf-renderer');
+        if (!header || !header.parentNode) return;
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'jet-playlist-dl';
+        btn.textContent = 'Download playlist';
+        btn.setAttribute('aria-label', 'Download this playlist with JET');
+        btn.style.cssText = 'display:block;width:calc(100% - 24px);margin:12px;height:44px;border-radius:999px;border:none;background:#FFD60A;color:#000;font-weight:700;font-size:15px;text-align:center;cursor:pointer;padding:0;box-sizing:border-box;';
+        wireDownload(btn, location.href);
+        header.parentNode.insertBefore(btn, header.nextSibling);
+      } catch (e) {}
+    }
+    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); syncFeedChips(); syncMusicNav(); decorateItems(); decorateWatch(); decoratePlaylistPage(); syncItemButtonVisibility(); jetApplyPlaybackDefaults(); jetMaybeReady(); }
     var pending = false;
     function schedule() {
       if (pending) return;
@@ -966,14 +1222,6 @@ private const val BROWSER_USER_AGENT =
 
 private const val BROWSER_YOUTUBE_URL = "https://www.youtube.com"
 private const val BROWSER_YT_MUSIC_URL = "https://music.youtube.com"
-
-private val BROWSER_MORE_SITES = listOf(
-    "Facebook" to "https://www.facebook.com",
-    "Instagram" to "https://www.instagram.com",
-    "TikTok" to "https://www.tiktok.com",
-    "X" to "https://x.com",
-    "Google" to "https://www.google.com"
-)
 
 private const val PAGER_TAB_SEARCH = 0
 private const val PAGER_TAB_YOUTUBE = 1
@@ -1031,9 +1279,32 @@ class MainActivity : AppCompatActivity() {
     }
     private val mediaRefreshHandler = Handler(Looper.getMainLooper())
     private var mediaStoreObserver: android.database.ContentObserver? = null
-    private val mediaRefreshRunnable = Runnable { if (hasVideoReadPermission() || hasAudioReadPermission()) pushScannedLibraryToWeb(force = true) }
+    private val mediaRefreshRunnable = Runnable {
+        // Item 10 (v0.9.74): a delete/rename JET just performed also
+        // trips this observer — skip the refresh then; the item was
+        // already removed in place on the JS side.
+        if (SystemClock.elapsedRealtime() - lastLibraryMutationAtMs < 3000L) return@Runnable
+        if (hasVideoReadPermission() || hasAudioReadPermission()) pushScannedLibraryToWeb(force = true)
+    }
     private data class PendingLibraryMutation(val action: String, val filePath: String, val newName: String? = null, val mediaUri: Uri? = null)
     @Volatile private var pendingLibraryMutation: PendingLibraryMutation? = null
+
+    /**
+     * Item 10 (v0.9.74): the All Files Access explanation dialog is
+     * shown at most once per mutation session — after that, a
+     * mutation attempted without access fails with a toast instead
+     * of nagging again (and never via per-file system consent).
+     */
+    private var libraryAccessPromptShownThisSession: Boolean = false
+
+    /**
+     * Item 10 (v0.9.74): timestamp of the last successful library
+     * delete/rename. The MediaStore observer skips its refresh for
+     * a few seconds after one — the JS side has already removed the
+     * item in place, so the observer's forced rescan would only
+     * rebuild the whole grid for nothing.
+     */
+    @Volatile private var lastLibraryMutationAtMs: Long = 0L
     private val libraryMutationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val pending = pendingLibraryMutation ?: return@registerForActivityResult
         if (hasLibraryMutationReadPermission(pending.filePath)) continuePendingLibraryMutation()
@@ -1120,7 +1391,11 @@ class MainActivity : AppCompatActivity() {
     // panes 1..3 are browser WebViews (YouTube, YT Music, More sites)
     // created lazily. The old separate BrowserActivity is retired.
     private lateinit var chromeRoot: LinearLayout
-    private lateinit var chromeTabBar: LinearLayout
+    private lateinit var chromeTabBar: FrameLayout
+
+    /** Item 8 (v0.9.74): the sliding tab underline + last pager position. */
+    private lateinit var pagerTabIndicator: View
+    private var lastPagerScrollPosition: Float = 0f
     private lateinit var chromeBottomNav: LinearLayout
     private lateinit var chromeTabDivider: View
     private lateinit var chromeBottomDivider: View
@@ -1137,9 +1412,23 @@ class MainActivity : AppCompatActivity() {
     private val browserPanes = arrayOfNulls<WebView>(4)
     private val browserPlaceholders = arrayOfNulls<View>(4)
     private val browserPullRefresh = arrayOfNulls<PanePullToRefresh>(4)
+
+    // Items 1+3 (v0.9.74): per-pane loading overlay. A browser pane
+    // shows YouTube's own chrome (Sign in / Open in app / the
+    // unstyled watch page) until JET's injected script has hidden
+    // and rebuilt its share of the UI; the overlay covers that gap
+    // with a themed loading screen. Shown on page start / SPA
+    // navigation start (bridge navStarted), hidden when the
+    // injected script reports its UI is in place (bridge
+    // pageReady), with an auto-hide timeout as a safety net so it
+    // can never stick.
+    private val browserOverlays = arrayOfNulls<FrameLayout>(4)
+    private val browserOverlaySpinners = arrayOfNulls<ProgressBar>(4)
+    private val browserOverlayLabels = arrayOfNulls<TextView>(4)
+    private val browserOverlayTimeouts = arrayOfNulls<Runnable>(4)
+    private val browserOverlayHandler = Handler(Looper.getMainLooper())
     private val chromeDividers = mutableListOf<View>()
     private val pagerTabLabels = mutableListOf<TextView>()
-    private val pagerTabUnderlines = mutableListOf<View>()
     private val bottomNavItemViews = mutableListOf<BottomNavItemViews>()
     private var browserDarkTheme: Boolean = false
     private var chromeBg: Int = Color.WHITE
@@ -1151,7 +1440,6 @@ class MainActivity : AppCompatActivity() {
     private var lastSettledPagerPage: Int = 0
     private var highlightedPagerTab: Int = 0
     private var uiScreen: String = "home"
-    private var sitePaneEnabled: Boolean = false
 
     private class BottomNavItemViews(
         val screen: String,
@@ -1163,6 +1451,19 @@ class MainActivity : AppCompatActivity() {
         val baseTypeface: android.graphics.Typeface?
     )
     private var lastDeliveredClipboardUrl: String? = null
+
+    /**
+     * Item 2 (v0.9.74): cached copy of the Settings "Auto-Detect
+     * Clipboard Links" preference. dispatchClipboardUrlToWebView
+     * used to deliver (and auto-paste) clipboard URLs without ever
+     * consulting it, so turning the setting OFF changed nothing.
+     * The flow is collected in onCreate; the Settings bridge also
+     * updates this field immediately.
+     */
+    @Volatile private var clipboardDetectEnabled: Boolean = true
+
+    /** The activity's back-press callback (item 5's chain lives in proceedWithBackPress). */
+    private var jetBackCallback: androidx.activity.OnBackPressedCallback? = null
     private var musicController: MediaController? = null
     private val videoPlaybackStartedReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -1625,6 +1926,12 @@ class MainActivity : AppCompatActivity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.parseColor(windowBackgroundColor(initialThemeMode))))
         initializeFallbackEngine()
 
+        // Keep the clipboard auto-detect gate (item 2) in sync with
+        // the persisted Settings preference.
+        lifecycleScope.launch {
+            preferencesManager.clipboardDetectFlow.collect { clipboardDetectEnabled = it }
+        }
+
         rootContainer = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1674,8 +1981,13 @@ class MainActivity : AppCompatActivity() {
                 1f
             )
             setBackgroundColor(chromeBg)
-            maxPage = PAGER_TAB_YT_MUSIC
+            // Item 9 (v0.9.74): MORE is swipe-reachable at any time;
+            // the old gate (unlock pane 3 only after a menu pick)
+            // is gone.
+            maxPage = PAGER_TAB_MORE
             onPageScrolled = { position ->
+                // Item 8: the underline glides with the swipe itself.
+                updateTabIndicator(position)
                 val nearest = kotlin.math.floor(position + 0.5f).toInt()
                     .coerceIn(PAGER_TAB_SEARCH, PAGER_TAB_MORE)
                 if (nearest != highlightedPagerTab) setActivePagerTab(nearest)
@@ -1820,31 +2132,55 @@ class MainActivity : AppCompatActivity() {
             bgReceiverRegistered = true
         }
 
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+        val backCallback = object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                // Back walks the in-app pager first: the active browser
-                // pane's own history, then back to pane 0, and only then
-                // the main UI's JS back flow (overlays, screens, exit).
+                // Item 5 (v0.9.74): in the YouTube pane, the page
+                // gets first say — on a watch page it jumps straight
+                // back to the last non-watch page (the feed),
+                // skipping any intermediate watch pages. Anything it
+                // declines falls through to the standard chain.
                 val activePane = if (pagerPage in 1..3) browserPanes[pagerPage] else null
-                if (activePane != null && activePane.canGoBack()) {
-                    activePane.goBack()
-                    return
-                }
-                if (pagerPage != 0) {
-                    pagerView.goToPage(0, animate = true)
-                    return
-                }
-                webView.evaluateJavascript(
-                    "(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })()"
-                ) { result ->
-                    if (result != "true") {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
-                        isEnabled = true
+                if (pagerPage == PAGER_TAB_YOUTUBE && activePane != null) {
+                    activePane.evaluateJavascript(
+                        "(function(){ try { return window.__jetHandleBack ? window.__jetHandleBack() : false; } catch (e) { return false; } })()"
+                    ) { result ->
+                        if (result != "true") proceedWithBackPress()
                     }
+                    return
+                }
+                proceedWithBackPress()
+            }
+        }
+        jetBackCallback = backCallback
+        onBackPressedDispatcher.addCallback(this, backCallback)
+    }
+
+    /**
+     * The standard back chain (unchanged behaviour): the active
+     * browser pane's own history, then back to pane 0, and only
+     * then the main UI's JS back flow (overlays, screens, exit).
+     */
+    private fun proceedWithBackPress() {
+        val activePane = if (pagerPage in 1..3) browserPanes[pagerPage] else null
+        if (activePane != null && activePane.canGoBack()) {
+            activePane.goBack()
+            return
+        }
+        if (pagerPage != 0) {
+            pagerView.goToPage(0, animate = true)
+            return
+        }
+        webView.evaluateJavascript(
+            "(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })()"
+        ) { result ->
+            if (result != "true") {
+                jetBackCallback?.let { callback ->
+                    callback.isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    callback.isEnabled = true
                 }
             }
-        })
+        }
     }
 
     private lateinit var networkMonitor: NetworkMonitor
@@ -2321,6 +2657,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dispatchClipboardUrlToWebView() {
+        // Item 2 (v0.9.74): the auto-detect setting gates the whole
+        // auto path. (The manual Paste button is a separate, explicit
+        // user action and keeps working either way.)
+        if (!clipboardDetectEnabled) return
         try {
             val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val rawText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
@@ -2418,6 +2758,7 @@ class MainActivity : AppCompatActivity() {
         if (!::chromeRoot.isInitialized) return
         chromeRoot.setBackgroundColor(chromeBg)
         chromeTabBar.setBackgroundColor(chromeBg)
+        if (::pagerTabIndicator.isInitialized) pagerTabIndicator.setBackgroundColor(chromeAccent)
         chromeBottomNav.setBackgroundColor(chromeBg)
         if (::pagerView.isInitialized) pagerView.setBackgroundColor(chromeBg)
         for (divider in chromeDividers) divider.setBackgroundColor(chromeDividerColor)
@@ -2431,6 +2772,18 @@ class MainActivity : AppCompatActivity() {
                 applyBrowserTheme(wv)
             }
             browserPullRefresh[i]?.refreshColors()
+            browserOverlays[i]?.setBackgroundColor(chromeBg)
+            browserOverlaySpinners[i]?.let { runCatching { it.indeterminateDrawable?.setTint(chromeAccent) } }
+            browserOverlayLabels[i]?.setTextColor(chromeMuted)
+        }
+        // Item 9: if the MORE pane is sitting on its start page,
+        // reload it so the page picks up the new theme.
+        browserPanes[PAGER_TAB_MORE]?.let { wv ->
+            val current = wv.url.orEmpty()
+            if (current.startsWith("file:///android_asset/more-start.html")) {
+                val themed = moreStartUrl()
+                if (current != themed) wv.loadUrl(themed)
+            }
         }
         setActivePagerTab(highlightedPagerTab)
         updateBottomNavHighlight()
@@ -2447,16 +2800,25 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * The shared top tab row: four equal text tabs styled after the
-     * app's old Home tab bar (muted labels, active tab in accent with
-     * an underline). SEARCH is pane 0; MORE opens a site menu.
+     * app's old Home tab bar (muted labels, active tab in accent).
+     * Item 8 (v0.9.74): the underline is a SINGLE sliding indicator
+     * that translates continuously with the pager's scroll position
+     * (drag and settle alike) instead of jumping between tabs when
+     * a page settles. SEARCH is pane 0; MORE goes to pane 3.
      */
-    private fun buildPagerTabBar(): LinearLayout {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+    private fun buildPagerTabBar(): FrameLayout {
+        val bar = FrameLayout(this).apply {
             setBackgroundColor(chromeBg)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(42)
+            )
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
         val labels = listOf("SEARCH", "YOUTUBE", "YT MUSIC", "MORE")
@@ -2475,31 +2837,44 @@ class MainActivity : AppCompatActivity() {
                 letterSpacing = 0.06f
                 setTextColor(chromeMuted)
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-                )
-            }
-            val underline = View(this).apply {
-                setBackgroundColor(Color.TRANSPARENT)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(3)
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
                 )
             }
             pagerTabLabels.add(text)
-            pagerTabUnderlines.add(underline)
             cell.addView(text)
-            cell.addView(underline)
-            bar.addView(cell)
+            row.addView(cell)
+        }
+        bar.addView(row)
+        pagerTabIndicator = View(this).apply {
+            setBackgroundColor(chromeAccent)
+            layoutParams = FrameLayout.LayoutParams(0, dp(3), Gravity.BOTTOM or Gravity.START)
+        }
+        bar.addView(pagerTabIndicator)
+        bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateTabIndicator(lastPagerScrollPosition)
         }
         return bar
+    }
+
+    /** Item 8: slide the tab underline to a fractional pager position. */
+    private fun updateTabIndicator(position: Float) {
+        lastPagerScrollPosition = position
+        if (!::chromeTabBar.isInitialized || !::pagerTabIndicator.isInitialized) return
+        val barWidth = chromeTabBar.width
+        if (barWidth <= 0) return
+        val cellWidth = barWidth / 4
+        val lp = pagerTabIndicator.layoutParams
+        if (lp.width != cellWidth) {
+            lp.width = cellWidth
+            pagerTabIndicator.layoutParams = lp
+        }
+        pagerTabIndicator.translationX = position.coerceIn(0f, 3f) * cellWidth
     }
 
     private fun setActivePagerTab(index: Int) {
         highlightedPagerTab = index
         pagerTabLabels.forEachIndexed { i, label ->
             label.setTextColor(if (i == index) chromeAccent else chromeMuted)
-        }
-        pagerTabUnderlines.forEachIndexed { i, underline ->
-            underline.setBackgroundColor(if (i == index) chromeAccent else Color.TRANSPARENT)
         }
     }
 
@@ -2517,19 +2892,27 @@ class MainActivity : AppCompatActivity() {
                 ensureBrowserPane(PAGER_TAB_YT_MUSIC)
                 pagerView.goToPage(PAGER_TAB_YT_MUSIC, animate = true)
             }
-            PAGER_TAB_MORE -> showBrowserMoreMenu(anchor)
+            PAGER_TAB_MORE -> {
+                // Item 9 (v0.9.74): MORE is a real pane with a
+                // start page, not a popup menu. Tapping MORE while
+                // already on the pane returns it to the start page.
+                val pane = ensureBrowserPane(PAGER_TAB_MORE)
+                if (pagerPage == PAGER_TAB_MORE) {
+                    val start = moreStartUrl()
+                    if (pane != null && pane.url != start) pane.loadUrl(start)
+                } else {
+                    pagerView.goToPage(PAGER_TAB_MORE, animate = true)
+                }
+            }
         }
     }
 
-    private fun showBrowserMoreMenu(anchor: View) {
-        val popup = PopupMenu(this, anchor)
-        BROWSER_MORE_SITES.forEachIndexed { i, site -> popup.menu.add(0, i, i, site.first) }
-        popup.setOnMenuItemClickListener { item ->
-            BROWSER_MORE_SITES.getOrNull(item.itemId)?.let { routeBrowserUrl(it.second) }
-            true
-        }
-        popup.show()
-    }
+    /**
+     * Item 9: the MORE pane's local start page (a bundled asset,
+     * themed via a query parameter so it matches the app chrome).
+     */
+    private fun moreStartUrl(): String =
+        "file:///android_asset/more-start.html?theme=" + if (browserDarkTheme) "dark" else "light"
 
     /**
      * JET's bottom navigation, replicating the main UI's old in-page
@@ -2787,6 +3170,18 @@ class MainActivity : AppCompatActivity() {
             val a = youtubeVideoId(session.pageUrl)
             val b = youtubeVideoId(url.trim())
             return a != null && a == b
+        }
+
+        /** Items 1+3: an in-page (SPA) navigation just started. */
+        @JavascriptInterface
+        fun navStarted() {
+            runOnUiThread { showBrowserOverlay(paneIndex) }
+        }
+
+        /** Items 1+3: JET's injected UI is in place on the page. */
+        @JavascriptInterface
+        fun pageReady() {
+            runOnUiThread { hideBrowserOverlay(paneIndex) }
         }
     }
 
@@ -3304,6 +3699,95 @@ v.pause();return false;
         }
     }
 
+    /** Build the loading overlay for a freshly created browser pane. */
+    private fun buildBrowserOverlay(paneIndex: Int, container: FrameLayout) {
+        val spinner = ProgressBar(this).apply {
+            isIndeterminate = true
+            runCatching { indeterminateDrawable?.setTint(chromeAccent) }
+        }
+        val label = TextView(this).apply {
+            text = "JET"
+            textSize = 15f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            letterSpacing = 0.22f
+            setTextColor(chromeMuted)
+            gravity = Gravity.CENTER
+        }
+        val center = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(
+                spinner,
+                LinearLayout.LayoutParams(dp(38), dp(38)).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            )
+            addView(
+                label,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(14); gravity = Gravity.CENTER_HORIZONTAL }
+            )
+        }
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(chromeBg)
+            isClickable = true
+            elevation = dp(8).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            addView(
+                center,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                )
+            )
+            visibility = View.VISIBLE
+        }
+        container.addView(overlay)
+        browserOverlays[paneIndex] = overlay
+        browserOverlaySpinners[paneIndex] = spinner
+        browserOverlayLabels[paneIndex] = label
+        armBrowserOverlayTimeout(paneIndex)
+    }
+
+    private fun armBrowserOverlayTimeout(paneIndex: Int) {
+        browserOverlayTimeouts[paneIndex]?.let { browserOverlayHandler.removeCallbacks(it) }
+        val timeout = Runnable { hideBrowserOverlay(paneIndex) }
+        browserOverlayTimeouts[paneIndex] = timeout
+        browserOverlayHandler.postDelayed(timeout, 4000)
+    }
+
+    /** Show a pane's loading overlay (page / SPA navigation start). */
+    private fun showBrowserOverlay(paneIndex: Int) {
+        val overlay = browserOverlays.getOrNull(paneIndex) ?: return
+        overlay.animate().cancel()
+        overlay.alpha = 1f
+        overlay.visibility = View.VISIBLE
+        armBrowserOverlayTimeout(paneIndex)
+    }
+
+    /** Fade a pane's loading overlay out (JET's UI is in place). */
+    private fun hideBrowserOverlay(paneIndex: Int) {
+        val overlay = browserOverlays.getOrNull(paneIndex) ?: return
+        browserOverlayTimeouts[paneIndex]?.let { browserOverlayHandler.removeCallbacks(it) }
+        browserOverlayTimeouts[paneIndex] = null
+        if (overlay.visibility != View.VISIBLE) return
+        overlay.animate().cancel()
+        overlay.animate()
+            .alpha(0f)
+            .setDuration(180)
+            .withEndAction {
+                if (overlay.alpha == 0f) {
+                    overlay.visibility = View.GONE
+                    overlay.alpha = 1f
+                }
+            }
+            .start()
+    }
+
     /** Route an external "open in browser" request to the right pane. */
     private fun routeBrowserUrl(url: String) {
         val target = url.trim()
@@ -3323,10 +3807,6 @@ v.pause();return false;
                 pagerView.goToPage(PAGER_TAB_YOUTUBE, animate = true)
             }
             else -> {
-                if (!sitePaneEnabled) {
-                    sitePaneEnabled = true
-                    pagerView.maxPage = PAGER_TAB_MORE
-                }
                 ensureBrowserPane(PAGER_TAB_MORE)?.loadUrl(target)
                 pagerView.goToPage(PAGER_TAB_MORE, animate = true)
             }
@@ -3337,7 +3817,7 @@ v.pause();return false;
      * Create a browser pane's WebView on first need and swap it in for
      * its placeholder, keeping the pager's child order (and geometry)
      * stable. YouTube / YT Music panes load their home page at
-     * creation; the More-sites pane waits for a routed URL.
+     * creation; the MORE pane loads its local start page.
      */
     private fun ensureBrowserPane(index: Int): WebView? {
         if (index !in 1..3) return null
@@ -3356,6 +3836,7 @@ v.pause();return false;
         val pullRefresh = PanePullToRefresh(wv)
         browserPullRefresh[index] = pullRefresh
         configureBrowserPane(wv, index)
+        buildBrowserOverlay(index, pullRefresh.container)
         browserPanes[index] = wv
         val placeholder = browserPlaceholders[index]
         val at = if (placeholder != null) pagerView.indexOfChild(placeholder) else -1
@@ -3369,6 +3850,8 @@ v.pause();return false;
         when (index) {
             PAGER_TAB_YOUTUBE -> wv.loadUrl(BROWSER_YOUTUBE_URL)
             PAGER_TAB_YT_MUSIC -> wv.loadUrl(BROWSER_YT_MUSIC_URL)
+            // Item 9: the MORE pane opens on its local start page.
+            PAGER_TAB_MORE -> wv.loadUrl(moreStartUrl())
         }
         return wv
     }
@@ -3419,6 +3902,9 @@ v.pause();return false;
 
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                // Items 1+3: cover the pane with the loading overlay
+                // until JET's injected UI is in place.
+                showBrowserOverlay(paneIndex)
                 if (pagerPage == paneIndex) {
                     browserProgressBar.visibility = View.VISIBLE
                     browserProgressBar.progress = 0
@@ -3432,6 +3918,12 @@ v.pause();return false;
                     browserProgressBar.visibility = View.INVISIBLE
                     gateProgressBarVisibility()
                 }
+                // YouTube / YT Music panes hide the overlay through
+                // the injected script's pageReady signal instead —
+                // the page can be "finished" long before JET's UI
+                // has replaced YouTube's own chrome on it. Other
+                // panes have no injected UI to wait for.
+                if (paneIndex == PAGER_TAB_MORE) hideBrowserOverlay(paneIndex)
                 injectBrowserDownloadButtons(wv, url)
             }
 
@@ -4216,25 +4708,47 @@ v.pause();return false;
             require(!target.exists() || target.canonicalPath == source.canonicalPath) { "A file with that name already exists" }
             name
         } else null
-        // Permission model: ask ONCE for All Files Access, then operate on
-        // files directly and silently — never a consent dialog per file.
-        // While the grant is missing, a file outside the JET folder triggers
-        // the one-time explanation + Settings hand-off (the stashed pending
-        // mutation resumes when the user comes back). The MediaStore route
-        // below remains for files inside the JET folder — JET's own
-        // downloads, which normally need no consent at all — and as the
-        // last-resort fallback when All Files Access is unavailable on the
-        // device.
+        // Permission model (v0.9.74): ask ONCE for All Files Access,
+        // then operate on files directly and silently — never a
+        // consent dialog per file. While the grant is missing, EVERY
+        // mutation goes through the one-time explanation + Settings
+        // hand-off (the stashed pending mutation resumes when the
+        // user comes back). The MediaStore route now runs ONLY as
+        // the last-resort fallback inside that prompt, when the
+        // device cannot open the All Files Access settings screens.
+        //
+        // Root cause of the old per-file consent dialogs: files
+        // inside the JET folder used to skip the prompt and go
+        // straight to the MediaStore route. Those files are indexed
+        // by the media scanner but NOT owned by JET, so on Android
+        // 11+ MediaStore answered every delete/rename with a
+        // RecoverableSecurityException — the system "Allow JET to
+        // modify this file?" consent, once per file. (The JET-folder
+        // test itself was also unreliable: getJetDownloadDir falls
+        // back to the app-specific directory when the public folder
+        // reports not writable, so "inside the JET folder" did not
+        // mean what the routing assumed.)
         val allFilesAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
         if (allFilesAccess) {
             performDirectLibraryMutation(pending, source, sourceDir, newName)
             return
         }
-        if (!inJetFolder) {
-            withContext(Dispatchers.Main) { promptLibraryAllFilesAccess(pending, source, sourceDir, newName) }
+        if (libraryAccessPromptShownThisSession) {
+            // The one-time explanation already ran this session and
+            // access is still not granted: fail quietly instead of
+            // showing the dialog for every file of a batch.
+            pendingLibraryMutation = null
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "File unchanged. Grant All Files Access to JET in Settings to delete or rename files.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             return
         }
-        performMediaStoreLibraryMutation(pending, skipConsentRequest, source, sourceDir, newName)
+        libraryAccessPromptShownThisSession = true
+        withContext(Dispatchers.Main) { promptLibraryAllFilesAccess(pending, source, sourceDir, newName) }
     }
 
     private suspend fun performMediaStoreLibraryMutation(pending: PendingLibraryMutation, skipConsentRequest: Boolean, source: File, sourceDir: File, newName: String?) {
@@ -4251,7 +4765,8 @@ v.pause();return false;
                 runCatching { libraryCacheFile.writeText(json.encodeToString(items)) }
                 callJs("onNativeLibraryItemRenamed", listOf(source.absolutePath, target.absolutePath, target.name).joinToString(",") { JSONObject.quote(it) })
                 pendingLibraryMutation = null
-                pushScannedLibraryToWeb(force = true)
+                // Item 10: no full rescan — JS updated the item in place.
+                lastLibraryMutationAtMs = SystemClock.elapsedRealtime()
                 withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, "File renamed", Toast.LENGTH_SHORT).show() }
             } else {
                 val thumbnailKey = (source.absolutePath + "|" + source.length() + "|" + source.lastModified()).hashCode().toUInt().toString(16)
@@ -4263,7 +4778,8 @@ v.pause();return false;
                 runCatching { File(libraryThumbnailCacheDir, "$thumbnailKey.txt").delete() }
                 callJs("onNativeLibraryItemDeleted", JSONObject.quote(source.absolutePath))
                 pendingLibraryMutation = null
-                pushScannedLibraryToWeb(force = true)
+                // Item 10: no full rescan — JS removed the card in place.
+                lastLibraryMutationAtMs = SystemClock.elapsedRealtime()
                 withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, "File deleted", Toast.LENGTH_SHORT).show() }
             }
         } catch (error: android.app.RecoverableSecurityException) {
@@ -4306,7 +4822,9 @@ v.pause();return false;
             runCatching { libraryCacheFile.writeText(json.encodeToString(items)) }
             callJs("onNativeLibraryItemRenamed", listOf(source.absolutePath, target.absolutePath, target.name).joinToString(",") { JSONObject.quote(it) })
             pendingLibraryMutation = null
-            pushScannedLibraryToWeb(force = true)
+            // Item 10: no full rescan — the JS callback above already
+            // updated the item in place.
+            lastLibraryMutationAtMs = SystemClock.elapsedRealtime()
             withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, "File renamed", Toast.LENGTH_SHORT).show() }
         } else {
             val thumbnailKey = (source.absolutePath + "|" + source.length() + "|" + source.lastModified()).hashCode().toUInt().toString(16)
@@ -4320,7 +4838,9 @@ v.pause();return false;
             runCatching { File(libraryThumbnailCacheDir, "$thumbnailKey.txt").delete() }
             callJs("onNativeLibraryItemDeleted", JSONObject.quote(source.absolutePath))
             pendingLibraryMutation = null
-            pushScannedLibraryToWeb(force = true)
+            // Item 10: no full rescan — the JS callback above already
+            // removed the card in place.
+            lastLibraryMutationAtMs = SystemClock.elapsedRealtime()
             withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, "File deleted", Toast.LENGTH_SHORT).show() }
         }
     }
@@ -4331,13 +4851,14 @@ v.pause();return false;
      * stays stashed; libraryAllFilesAccessLauncher resumes it after the
      * grant. Only if the device cannot open the settings screens at all
      * does the mutation fall back to the per-file MediaStore consent
-     * route (last resort).
+     * route (last resort). Shown at most once per mutation session —
+     * see libraryAccessPromptShownThisSession.
      */
     private fun promptLibraryAllFilesAccess(pending: PendingLibraryMutation, source: File, sourceDir: File, newName: String?) {
         pendingLibraryMutation = pending
         AlertDialog.Builder(this)
             .setTitle("Allow All Files Access")
-            .setMessage("To delete or rename videos and songs stored outside the JET folder, JET needs All Files Access. You grant it once — after that, delete and rename work everywhere without asking again.")
+            .setMessage("To delete or rename videos and songs in the Library, JET needs All Files Access — the same one-time permission file managers ask for. You grant it once, and after that delete and rename work everywhere without asking again.")
             .setPositiveButton("Open Settings") { _, _ ->
                 val appSettings = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
                 val opened = runCatching { libraryAllFilesAccessLauncher.launch(appSettings); true }
@@ -4355,7 +4876,7 @@ v.pause();return false;
             }
             .setNegativeButton("Cancel") { _, _ ->
                 pendingLibraryMutation = null
-                Toast.makeText(this, "File unchanged. All Files Access is needed for files outside the JET folder.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "File unchanged. All Files Access is needed to delete or rename Library files.", Toast.LENGTH_LONG).show()
             }
             .setOnCancelListener {
                 if (pendingLibraryMutation == pending) pendingLibraryMutation = null
@@ -4529,6 +5050,7 @@ v.pause();return false;
 
         @JavascriptInterface
         fun setClipboardAutoDetect(enabled: Boolean) {
+            clipboardDetectEnabled = enabled
             lifecycleScope.launch {
                 preferencesManager.setClipboardDetect(enabled)
             }
