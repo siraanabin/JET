@@ -49,6 +49,8 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AlphaAnimation
+import android.view.animation.Animation
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.ConsoleMessage
@@ -3568,7 +3570,10 @@ v.pause();return false;
      * reloads the page; the badge stays pinned, spinning, until
      * the pane reports its load finished (or a main-frame error).
      */
-    private inner class PanePullToRefresh(private val webView: WebView) {
+    private inner class PanePullToRefresh(
+        private val webView: WebView,
+        private val paneIndex: Int
+    ) {
         val container = FrameLayout(this@MainActivity)
         private val badgeSizePx = dp(44)
         private val hiddenBadgeY = -(badgeSizePx + dp(10)).toFloat()
@@ -3585,6 +3590,27 @@ v.pause();return false;
         private var pullOffsetPx = 0f
         private var refreshing = false
 
+        // ---- Page-load skeleton (v0.9.76) ----
+        // Replaces the v0.9.74 spinner overlay (removed in v0.9.75
+        // after it flashed on scroll: injected JS fired nav signals
+        // from pointerdown / href changes). This skeleton is driven
+        // ONLY by the pane WebViewClient's native load lifecycle —
+        // onLoadStarted() from onPageStarted, hidden from
+        // onPageFinished / main-frame onReceivedError via
+        // onLoadFinished(), plus a 6s safety auto-hide. No JS, touch
+        // or scroll signal ever touches it.
+        private val skeletonRoot = FrameLayout(this@MainActivity)
+        private val skeletonContent = LinearLayout(this@MainActivity)
+        private val skeletonBlocks = mutableListOf<GradientDrawable>()
+        private val skeletonPulse = AlphaAnimation(0.55f, 1.0f).apply {
+            duration = 900
+            repeatMode = Animation.REVERSE
+            repeatCount = Animation.INFINITE
+        }
+        private val skeletonHandler = Handler(Looper.getMainLooper())
+        private val skeletonAutoHide = Runnable { hideSkeleton() }
+        private var skeletonShown = false
+
         init {
             container.layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3595,6 +3621,24 @@ v.pause();return false;
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             container.addView(webView)
+            // Skeleton sits above the WebView but below the pull
+            // badge; it is not clickable or focusable, so touches
+            // keep reaching the WebView while it is visible.
+            skeletonRoot.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            skeletonRoot.setBackgroundColor(chromeBg)
+            skeletonRoot.visibility = View.GONE
+            skeletonContent.orientation = LinearLayout.VERTICAL
+            skeletonContent.setPadding(dp(12), dp(12), dp(12), 0)
+            skeletonContent.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            if (paneIndex == PAGER_TAB_YT_MUSIC) buildListSkeleton() else buildFeedSkeleton()
+            skeletonRoot.addView(skeletonContent)
+            container.addView(skeletonRoot, 1)
             badge.layoutParams = FrameLayout.LayoutParams(
                 badgeSizePx, badgeSizePx, Gravity.TOP or Gravity.CENTER_HORIZONTAL
             )
@@ -3707,9 +3751,116 @@ v.pause();return false;
 
         /** Called by the pane's WebViewClient when a load settles. */
         fun onLoadFinished() {
+            hideSkeleton()
             if (!refreshing) return
             refreshing = false
             resetPull()
+        }
+
+        private fun skeletonBlockColor(): Int =
+            if (browserDarkTheme) Color.parseColor("#263449")
+            else Color.parseColor("#E2E8F0")
+
+        private fun skeletonBlock(
+            widthPx: Int,
+            heightPx: Int,
+            cornerPx: Int,
+            oval: Boolean = false
+        ): View {
+            val drawable = GradientDrawable().apply {
+                shape = if (oval) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+                if (!oval) cornerRadius = cornerPx.toFloat()
+                setColor(skeletonBlockColor())
+            }
+            skeletonBlocks.add(drawable)
+            return View(this@MainActivity).apply {
+                background = drawable
+                layoutParams = LinearLayout.LayoutParams(widthPx, heightPx)
+            }
+        }
+
+        /** Feed-style rows (YouTube / MORE): 16:9 thumb, avatar, two lines. */
+        private fun buildFeedSkeleton() {
+            val contentWidth = resources.displayMetrics.widthPixels - dp(24)
+            val thumbHeight = contentWidth * 9 / 16
+            repeat(3) {
+                skeletonContent.addView(skeletonBlock(contentWidth, thumbHeight, dp(12)))
+                val meta = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = dp(10)
+                        bottomMargin = dp(22)
+                    }
+                }
+                meta.addView(skeletonBlock(dp(36), dp(36), 0, oval = true))
+                val lines = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(10) }
+                }
+                lines.addView(skeletonBlock((contentWidth * 0.62f).toInt(), dp(12), dp(6)))
+                val sub = skeletonBlock((contentWidth * 0.38f).toInt(), dp(10), dp(5))
+                (sub.layoutParams as LinearLayout.LayoutParams).topMargin = dp(7)
+                lines.addView(sub)
+                meta.addView(lines)
+                skeletonContent.addView(meta)
+            }
+        }
+
+        /** List-style rows (YT Music): small square thumb, two lines. */
+        private fun buildListSkeleton() {
+            val lineWidth = resources.displayMetrics.widthPixels - dp(24) - dp(52) - dp(12)
+            repeat(9) {
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(68)
+                    )
+                }
+                row.addView(skeletonBlock(dp(52), dp(52), dp(8)))
+                val lines = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(12) }
+                }
+                lines.addView(skeletonBlock((lineWidth * 0.66f).toInt(), dp(12), dp(6)))
+                val sub = skeletonBlock((lineWidth * 0.42f).toInt(), dp(10), dp(5))
+                (sub.layoutParams as LinearLayout.LayoutParams).topMargin = dp(7)
+                lines.addView(sub)
+                row.addView(lines)
+                skeletonContent.addView(row)
+            }
+        }
+
+        /**
+         * Called by the pane's WebViewClient from onPageStarted —
+         * the only entry point that may show the skeleton. Re-arms
+         * the 6s safety auto-hide on redirect chains.
+         */
+        fun onLoadStarted() {
+            skeletonHandler.removeCallbacks(skeletonAutoHide)
+            skeletonHandler.postDelayed(skeletonAutoHide, 6_000L)
+            if (skeletonShown) return
+            skeletonShown = true
+            skeletonRoot.visibility = View.VISIBLE
+            skeletonContent.startAnimation(skeletonPulse)
+        }
+
+        private fun hideSkeleton() {
+            skeletonHandler.removeCallbacks(skeletonAutoHide)
+            if (!skeletonShown) return
+            skeletonShown = false
+            skeletonContent.clearAnimation()
+            skeletonRoot.visibility = View.GONE
         }
 
         /** Re-apply the current chrome colors after a theme change. */
@@ -3720,6 +3871,9 @@ v.pause();return false;
             }
             arrow.setTextColor(chromeAccent)
             runCatching { spinner.indeterminateDrawable?.setTint(chromeAccent) }
+            skeletonRoot.setBackgroundColor(chromeBg)
+            val blockColor = skeletonBlockColor()
+            for (drawable in skeletonBlocks) drawable.setColor(blockColor)
         }
     }
 
@@ -3768,7 +3922,7 @@ v.pause();return false;
         // The pane lives inside its pull-to-refresh container; the
         // pager swaps the placeholder for the container so geometry
         // (and the pager's child order) stays identical.
-        val pullRefresh = PanePullToRefresh(wv)
+        val pullRefresh = PanePullToRefresh(wv, index)
         browserPullRefresh[index] = pullRefresh
         configureBrowserPane(wv, index)
         browserPanes[index] = wv
@@ -3836,6 +3990,11 @@ v.pause();return false;
 
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                // v0.9.76: the pane skeleton is driven ONLY by this
+                // native load lifecycle (started here, hidden in
+                // onPageFinished / main-frame onReceivedError) —
+                // never by injected JS, touch or scroll signals.
+                browserPullRefresh[paneIndex]?.onLoadStarted()
                 if (pagerPage == paneIndex) {
                     browserProgressBar.visibility = View.VISIBLE
                     browserProgressBar.progress = 0

@@ -1,8 +1,12 @@
 {
-  "versionCode": 418,
-  "versionName": "0.9.75",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.75/app-universal-release.apk",
+  "versionCode": 419,
+  "versionName": "0.9.76",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.76/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.76 (versionCode 419)",
+    "Loading is now a skeleton: while a YouTube, YT Music or More page genuinely loads, the tab shows content-shaped skeleton rows instead of a spinner — and it never appears while scrolling",
+    "The download sheet shows a skeleton of itself while video details and format sizes (MB) are calculated, replacing the old 'Extracting stream info' spinner bar",
+    "The spinner loading overlay removed in v0.9.75 stays removed",
     "Bumped app version to 0.9.75 (versionCode 418)",
     "Settings: the engine card now honestly shows the yt-dlp download engine — the Update button is 'Update Engine' (NewPipe Extractor + Media3 are built into the app and update with app releases)",
     "Engine updates now end with a clear dialog: updated, already latest, no connection, verification failed, failed-but-engine-still-works, or engine not working — with a real Retry",
