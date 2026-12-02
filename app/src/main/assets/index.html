@@ -157,30 +157,16 @@
       font-family: inherit; text-align: left;
     }
     .lib-menu-item:active { background-color: var(--lib-subtle); }
-    .lib-select-bar {
-      display: none; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 7px 12px; background-color: var(--lib-pill); border-bottom: 1px solid var(--lib-border);
-    }
-    .lib-select-bar.visible { display: flex; }
-    .lib-select-count { font-size: 12.5px; font-weight: 700; color: var(--lib-text); white-space: nowrap; }
-    .lib-select-actions { display: flex; align-items: center; gap: 6px; }
-    .lib-select-btn {
-      height: 30px; padding: 0 12px; border-radius: 999px;
-      border: 1px solid var(--lib-border); background-color: var(--lib-surface);
-      color: var(--lib-text); font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
-    }
-    .lib-select-btn.danger { background-color: #dc2626; border-color: #dc2626; color: #ffffff; }
-    .lib-select-btn:disabled { opacity: 0.45; cursor: default; }
-    .lib-select-close {
-      width: 30px; height: 30px; border-radius: 999px; border: 1px solid var(--lib-border);
-      background-color: var(--lib-surface); color: var(--lib-secondary);
-      font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0;
-    }
+    .lib-menu-item:disabled { opacity: 0.45; cursor: default; }
+    .lib-menu-item.danger { color: #dc2626; }
+    .lib-menu-sep { height: 1px; background-color: var(--lib-border); margin: 4px 2px; }
+    .lib-menu-count { padding: 7px 10px 3px; font-size: 11px; font-weight: 700; color: var(--lib-muted); }
     .lib-card.lib-selected { box-shadow: inset 0 0 0 2.5px var(--lib-accent); }
     .lib-check {
-      position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 999px;
+      position: absolute; top: 6px; right: 6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
       background-color: var(--lib-accent); color: #ffffff; display: none;
       align-items: center; justify-content: center; z-index: 3;
+      font-size: 11px; font-weight: 800; line-height: 1;
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); pointer-events: none;
     }
     .lib-card.lib-selected .lib-check { display: inline-flex; }
@@ -587,6 +573,65 @@
           </div>
         </header>
 
+        <!-- Quick Site Shortcuts -->
+        <div class="grid grid-cols-4 gap-2.5" id="home-shortcuts">
+          <button type="button" id="shortcut-search"
+            class="surface-card rounded-2xl p-3 flex flex-col items-center gap-2 active:scale-[0.97] transition">
+            <span class="w-9 h-9 rounded-xl bg-app-primaryTint text-app-primary flex items-center justify-center">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search w-4 h-4" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            </span>
+            <span class="text-[11px] font-bold text-app-text leading-none">Search</span>
+          </button>
+
+          <button type="button" data-site-url="https://www.youtube.com"
+            class="surface-card rounded-2xl p-3 flex flex-col items-center gap-2 active:scale-[0.97] transition">
+            <span class="w-9 h-9 rounded-xl bg-red-500/15 text-red-500 flex items-center justify-center">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-youtube w-4 h-4" aria-hidden="true"><path d="M2.5 17a24.12 24.12 0 0 1 0-10 2 2 0 0 1 1.4-1.4 49.56 49.56 0 0 1 16.2 0A2 2 0 0 1 21.5 7a24.12 24.12 0 0 1 0 10 2 2 0 0 1-1.4 1.4 49.55 49.55 0 0 1-16.2 0A2 2 0 0 1 2.5 17"/><path d="m10 15 5-3-5-3z"/></svg>
+            </span>
+            <span class="text-[11px] font-bold text-app-text leading-none">YouTube</span>
+          </button>
+
+          <button type="button" data-site-url="https://music.youtube.com"
+            class="surface-card rounded-2xl p-3 flex flex-col items-center gap-2 active:scale-[0.97] transition">
+            <span class="w-9 h-9 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-music w-4 h-4" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </span>
+            <span class="text-[11px] font-bold text-app-text leading-none">YT Music</span>
+          </button>
+
+          <div class="relative">
+            <button type="button" id="shortcut-more-btn" aria-haspopup="true"
+              class="surface-card rounded-2xl p-3 w-full flex flex-col items-center gap-2 active:scale-[0.97] transition">
+              <span class="w-9 h-9 rounded-xl bg-app-elevated text-app-secondary flex items-center justify-center">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-ellipsis w-4 h-4" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+              </span>
+              <span class="text-[11px] font-bold text-app-text leading-none">More</span>
+            </button>
+            <div id="shortcut-more-menu" class="hidden absolute right-0 top-[calc(100%+6px)] z-40 w-48 surface-card rounded-2xl border border-app-border shadow-2xl p-1.5" role="menu">
+              <button type="button" data-site-url="https://www.facebook.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
+                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
+                Facebook
+              </button>
+              <button type="button" data-site-url="https://www.instagram.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
+                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
+                Instagram
+              </button>
+              <button type="button" data-site-url="https://www.tiktok.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
+                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
+                TikTok
+              </button>
+              <button type="button" data-site-url="https://x.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
+                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
+                X
+              </button>
+              <button type="button" data-site-url="https://www.google.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
+                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
+                Google
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- Clipboard Detection Chip -->
         <div id="clipboard-chip" class="hidden surface-card flex items-center justify-between gap-2 !border-app-primary/40 rounded-2xl px-3 py-2.5">
           <button id="clipboard-apply-btn" type="button" class="flex items-center gap-2.5 text-left flex-1 min-w-0">
@@ -747,8 +792,13 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="12" cy="19" r="1.8"></circle></svg>
               </button>
               <div class="lib-menu" id="lib-menu" role="menu">
+                <div class="lib-menu-count" id="lib-menu-count" style="display:none"></div>
                 <button type="button" class="lib-menu-item" id="lib-menu-select">Select</button>
                 <button type="button" class="lib-menu-item" id="lib-menu-select-all">Select all</button>
+                <button type="button" class="lib-menu-item" id="lib-menu-rename" style="display:none">Rename</button>
+                <button type="button" class="lib-menu-item danger" id="lib-menu-delete" style="display:none">Delete</button>
+                <div class="lib-menu-sep" id="lib-menu-sep" style="display:none"></div>
+                <button type="button" class="lib-menu-item" id="lib-menu-cancel-select" style="display:none">Cancel selection</button>
               </div>
             </div>
           </div>
@@ -763,15 +813,6 @@
             <button type="button" class="lib-tab" data-lib-tab="ALBUM">ALBUM</button>
           </nav>
         </header>
-
-        <div class="lib-select-bar" id="lib-select-bar">
-          <span class="lib-select-count" id="lib-select-count">0 selected</span>
-          <div class="lib-select-actions">
-            <button type="button" class="lib-select-btn" id="lib-select-rename" disabled>Rename</button>
-            <button type="button" class="lib-select-btn danger" id="lib-select-delete" disabled>Delete</button>
-            <button type="button" class="lib-select-close" id="lib-select-exit" aria-label="Exit selection mode">✕</button>
-          </div>
-        </div>
 
         <div class="lib-album-bar" id="lib-album-bar">
           <div><strong id="lib-album-bar-title">Album</strong><span class="lib-meta" id="lib-album-bar-count"></span></div>
@@ -1226,11 +1267,10 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
           </div>
           <div class="min-w-0">
-            <h2 id="app-update-title" class="text-lg font-extrabold text-app-text">JET Update Available</h2>
+            <h2 id="app-update-title" class="text-lg font-extrabold text-app-text">Update available</h2>
             <p id="app-update-version" class="text-xs text-app-secondary">A new JET version is ready.</p>
           </div>
         </div>
-        <button id="app-update-close" type="button" class="w-8 h-8 rounded-lg text-app-muted hover:bg-app-elevated" aria-label="Close update dialog">×</button>
       </div>
       <div class="rounded-2xl bg-app-elevated/60 p-3 space-y-2">
         <p class="text-[11px] font-bold uppercase tracking-wide text-app-secondary">What's new</p>
@@ -1248,7 +1288,7 @@
       <p id="app-update-status" class="text-xs text-app-secondary" aria-live="polite">The matching signed APK is provided through the Official Release Channel.</p>
       <div class="grid grid-cols-2 gap-2">
         <button id="app-update-later" type="button" class="h-11 rounded-xl surface-card text-sm font-bold text-app-secondary">Later</button>
-        <button id="app-update-install" type="button" class="h-11 rounded-xl bg-app-primary text-white text-sm font-bold disabled:opacity-60">Download Update</button>
+        <button id="app-update-install" type="button" class="h-11 rounded-xl bg-app-primary text-white text-sm font-bold disabled:opacity-60">Update</button>
       </div>
     </div>
   </div>
@@ -2069,6 +2109,47 @@
       $('clipboard-dismiss-btn').addEventListener('click', () => {
         $('clipboard-chip').classList.add('hidden');
       });
+
+      // Home quick site shortcuts. Search focuses the existing URL input;
+      // site buttons feed the site URL through the exact input flow the app
+      // already uses for pasted/shared links (set value + handleUrlInputChanged,
+      // which updates the paste button and schedules the media-info prefetch).
+      function closeShortcutMoreMenu() {
+        const menu = $('shortcut-more-menu');
+        if (menu) menu.classList.add('hidden');
+      }
+      function focusUrlInput() {
+        const shell = $('url-input-shell');
+        if (shell) shell.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => { try { urlInput.focus(); } catch (_) {} }, 250);
+      }
+      function openSiteShortcut(url) {
+        if (!url) return;
+        closeShortcutMoreMenu();
+        urlInput.value = url;
+        handleUrlInputChanged();
+        focusUrlInput();
+      }
+      const shortcutSearchBtn = $('shortcut-search');
+      if (shortcutSearchBtn) shortcutSearchBtn.addEventListener('click', focusUrlInput);
+      document.querySelectorAll('[data-site-url]').forEach((btn) => {
+        btn.addEventListener('click', () => openSiteShortcut(btn.dataset.siteUrl));
+      });
+      const shortcutMoreBtn = $('shortcut-more-btn');
+      const shortcutMoreMenu = $('shortcut-more-menu');
+      if (shortcutMoreBtn && shortcutMoreMenu) {
+        shortcutMoreBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          shortcutMoreMenu.classList.toggle('hidden');
+        });
+        document.addEventListener('click', (e) => {
+          if (!shortcutMoreMenu.classList.contains('hidden')
+            && !e.target.closest('#shortcut-more-menu')
+            && !e.target.closest('#shortcut-more-btn')) {
+            shortcutMoreMenu.classList.add('hidden');
+          }
+        });
+      }
 
       // Native Android Bridge Callbacks
       window.onNativePreferencesLoaded = function (themeMode, systemDark, clipEnabled) {
@@ -3169,8 +3250,11 @@
         return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
       }
 
-      function libCardCheckHtml() {
-        return '<span class="lib-check">' + LIB_CHECK_ICON + '</span>';
+      function libCardCheckHtml(item) {
+        // Selected cards show their selection order number (1, 2, 3…).
+        const path = (item && item.filePath) || '';
+        const idx = path ? Array.from(libSelectedPaths).indexOf(path) : -1;
+        return '<span class="lib-check">' + (idx >= 0 ? String(idx + 1) : '') + '</span>';
       }
       function libCardBottomBar(item) {
         const type = item.type || 'video';
@@ -3184,21 +3268,21 @@
         const art = libraryArtworkUrl(item);
         if (art) {
           return '<img data-library-thumbnail class="lib-art-bg" src="' + libEsc(art) + '" alt="" loading="lazy" decoding="async">'
-            + libCardBottomBar(item) + libCardCheckHtml();
+            + libCardBottomBar(item) + libCardCheckHtml(item);
         }
         if (type === 'audio') {
           const g = libGradientFor(item);
           return '<div class="lib-audio-surface" style="background:linear-gradient(135deg,' + g[0] + ',' + g[1] + ')">'
             + '<div class="lib-audio-label">' + libEsc(item.title || 'Unknown') + '</div></div>'
-            + libCardBottomBar(item) + libCardCheckHtml();
+            + libCardBottomBar(item) + libCardCheckHtml(item);
         }
         if (type === 'document') {
           return '<div class="lib-doc-surface"><span>' + LIB_DOC_ICON_BIG + '</span>'
             + '<div class="lib-audio-label">' + libEsc(item.title || 'File') + '</div></div>'
-            + libCardBottomBar(item) + libCardCheckHtml();
+            + libCardBottomBar(item) + libCardCheckHtml(item);
         }
         return '<img class="lib-art-bg" src="' + libGradientArtUrl(item) + '" alt="" loading="lazy" decoding="async">'
-          + libCardBottomBar(item) + libCardCheckHtml();
+          + libCardBottomBar(item) + libCardCheckHtml(item);
       }
       function libCardHtml(item) {
         const hasArt = !!libraryArtworkUrl(item);
@@ -3258,27 +3342,43 @@
         const menu = $('lib-menu');
         return !!(menu && menu.classList.contains('open'));
       }
+      function libSyncMenu() {
+        const inMode = libSelectMode;
+        const show = (id, on) => { const el = $(id); if (el) el.style.display = on ? '' : 'none'; };
+        show('lib-menu-select', !inMode);
+        show('lib-menu-select-all', !inMode);
+        show('lib-menu-rename', inMode);
+        show('lib-menu-delete', inMode);
+        show('lib-menu-sep', inMode);
+        show('lib-menu-cancel-select', inMode);
+        const count = $('lib-menu-count');
+        if (count) {
+          count.style.display = inMode ? '' : 'none';
+          count.textContent = inMode ? libSelectedPaths.size + ' selected' : '';
+        }
+        const renameBtn = $('lib-menu-rename');
+        if (renameBtn) renameBtn.disabled = libSelectedPaths.size !== 1;
+        const deleteBtn = $('lib-menu-delete');
+        if (deleteBtn) deleteBtn.disabled = libSelectedPaths.size < 1;
+      }
       function libUpdateSelectBar() {
-        const bar = $('lib-select-bar');
-        if (!bar) return;
         // Selection only counts items that still exist in the library.
         if (libSelectedPaths.size) {
           const existing = new Set((state.library || []).map((entry) => entry.filePath));
           libSelectedPaths.forEach((path) => { if (!existing.has(path)) libSelectedPaths.delete(path); });
         }
-        bar.classList.toggle('visible', libSelectMode);
-        const count = $('lib-select-count');
-        if (count) count.textContent = libSelectedPaths.size + ' selected';
-        const renameBtn = $('lib-select-rename');
-        if (renameBtn) renameBtn.disabled = libSelectedPaths.size !== 1;
-        const deleteBtn = $('lib-select-delete');
-        if (deleteBtn) deleteBtn.disabled = libSelectedPaths.size < 1;
+        libSyncSelectionDom();
+        libSyncMenu();
       }
       function libSyncSelectionDom() {
         const container = $('library-items-container');
         if (!container) return;
+        const order = Array.from(libSelectedPaths);
         container.querySelectorAll('[data-lib-card]').forEach((card) => {
-          card.classList.toggle('lib-selected', libSelectedPaths.has(card.dataset.filePath || ''));
+          const idx = order.indexOf(card.dataset.filePath || '');
+          card.classList.toggle('lib-selected', idx >= 0);
+          const badge = card.querySelector('.lib-check');
+          if (badge) badge.textContent = idx >= 0 ? String(idx + 1) : '';
         });
       }
       function libEnterSelectMode(selectAll) {
@@ -3663,6 +3763,7 @@
         if (menuBtn && menu) {
           menuBtn.addEventListener('click', (e) => {
             e.stopPropagation();
+            if (!menu.classList.contains('open')) libSyncMenu();
             menu.classList.toggle('open');
           });
           document.addEventListener('click', (e) => {
@@ -3675,28 +3776,35 @@
         if (menuSelect) menuSelect.addEventListener('click', () => libEnterSelectMode(false));
         const menuSelectAll = $('lib-menu-select-all');
         if (menuSelectAll) menuSelectAll.addEventListener('click', () => libEnterSelectMode(true));
-        const selectExit = $('lib-select-exit');
-        if (selectExit) selectExit.addEventListener('click', () => libExitSelectMode());
-        const selectRename = $('lib-select-rename');
-        if (selectRename) {
-          selectRename.addEventListener('click', () => {
+        const menuRename = $('lib-menu-rename');
+        if (menuRename) {
+          menuRename.addEventListener('click', () => {
             if (libSelectedPaths.size !== 1) return;
             const path = Array.from(libSelectedPaths)[0];
+            libCloseMenu();
             libExitSelectMode();
             handleLibraryAction('rename', path);
           });
         }
-        const selectDelete = $('lib-select-delete');
-        if (selectDelete) {
-          selectDelete.addEventListener('click', () => {
+        const menuDelete = $('lib-menu-delete');
+        if (menuDelete) {
+          menuDelete.addEventListener('click', () => {
             const paths = Array.from(libSelectedPaths);
             if (!paths.length) return;
+            libCloseMenu();
             if (paths.length === 1) {
               libExitSelectMode();
               handleLibraryAction('delete', paths[0]);
             } else {
               openLibraryBatchDeleteModal(paths);
             }
+          });
+        }
+        const menuCancelSelect = $('lib-menu-cancel-select');
+        if (menuCancelSelect) {
+          menuCancelSelect.addEventListener('click', () => {
+            libCloseMenu();
+            libExitSelectMode();
           });
         }
         const scanBtn = $('refresh-library-btn');
@@ -3815,10 +3923,12 @@
           appUpdateStatus.textContent = res.releaseName || 'A new version is ready to install.';
           appUpdateStatus.classList.remove('hidden');
           appUpdateInstall.disabled = !pendingApkUpdateUrl;
-          appUpdateInstall.textContent = 'Download Update';
-          // Automatic startup checks only announce availability in Settings.
-          // Show the update dialog only after the user explicitly checks.
-          if (res.manual) appUpdateModal.classList.remove('hidden');
+          appUpdateInstall.textContent = 'Update';
+          // Show the update pop-up whenever an update is available,
+          // including the automatic check that runs on app start.
+          // "Later" only dismisses it for this launch; nothing is
+          // permanently suppressed, so it reappears on a later launch.
+          appUpdateModal.classList.remove('hidden');
         } else {
           pendingApkUpdateUrl = '';
           if (sub) sub.textContent = `Up to date · v${res.currentVersion}`;
@@ -3877,7 +3987,6 @@
         }
       });
 
-      $('app-update-close').addEventListener('click', closeAppUpdateModal);
       $('app-update-later').addEventListener('click', closeAppUpdateModal);
       appUpdateModal.addEventListener('click', (event) => {
         if (event.target === appUpdateModal) closeAppUpdateModal();

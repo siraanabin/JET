@@ -111,7 +111,14 @@ class PlayerPlaybackService : MediaSessionService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             persistCurrentPosition()
-            updateMediaNotification()
+            if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                // The track/queue ended with nothing following: playback is
+                // fully stopped (not merely paused), so the notification must
+                // be removed instead of lingering in a paused state.
+                removeMediaNotification()
+            } else {
+                updateMediaNotification()
+            }
         }
     }
     private val sleepTimer = Runnable {
@@ -351,6 +358,16 @@ class PlayerPlaybackService : MediaSessionService() {
                 stopIntent
             )
             .build()
+    }
+
+    private fun removeMediaNotification() {
+        // Detach the foreground notification and remove it from the shade.
+        // Used when playback has fully stopped (queue/track ended with
+        // nothing following). Pause never reaches this path: a paused player
+        // keeps its media item and updateMediaNotification() refreshes the
+        // notification with the paused state instead.
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID) }
     }
 
     private fun updateMediaNotification() {
