@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lucide "home" (solid), shown for the active item of the app's bottom navigation. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.29 2.47a2 2 0 0 0-2.58 0l-7 6A2 2 0 0 0 3 10v9a2 2 0 0 0 2 2h4a1 1 0 0 0 1-1v-6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v6a1 1 0 0 0 1 1h4a2 2 0 0 0 2-2v-9a2 2 0 0 0-.71-1.53l-7-6Z" />
+</vector>

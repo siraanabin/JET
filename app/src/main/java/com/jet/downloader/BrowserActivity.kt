@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -17,6 +18,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
@@ -86,8 +89,9 @@ class BrowserActivity : AppCompatActivity() {
          * pattern). Installed once per document; a MutationObserver keeps
          * decorating items across YouTube's SPA navigation. Everything is
          * wrapped in try/catch so it can never break the page. Injected
-         * nodes are marked (data-jet-dl / .jet-dl-btn / .jet-dl-watch) so
-         * re-injection never duplicates a button.
+         * nodes are marked (data-jet-dl / .jet-dl-btn / #jet-watch-dl) so
+         * re-injection never duplicates a button. The watch-page button is
+         * a floating yellow pill that hides while scrolling down.
          */
         private const val INJECT_DOWNLOAD_BUTTONS_JS = """
 (function () {
@@ -160,24 +164,57 @@ class BrowserActivity : AppCompatActivity() {
         } catch (e) {}
       }
     }
+    var watchLastTop = 0;
+    function setWatchBtnShown(btn, shown) {
+      if (shown) {
+        btn.style.transform = 'translateY(0)';
+        btn.style.opacity = '1';
+        btn.style.pointerEvents = 'auto';
+      } else {
+        btn.style.transform = 'translateY(90px)';
+        btn.style.opacity = '0';
+        btn.style.pointerEvents = 'none';
+      }
+    }
+    function onWatchScroll() {
+      try {
+        var btn = document.getElementById('jet-watch-dl');
+        if (!btn) return;
+        var se = document.scrollingElement || document.documentElement;
+        var top = se ? (se.scrollTop || 0) : (window.pageYOffset || 0);
+        if (top < 120) { setWatchBtnShown(btn, true); watchLastTop = top; return; }
+        if (top - watchLastTop > 8) { setWatchBtnShown(btn, false); watchLastTop = top; }
+        else if (watchLastTop - top > 8) { setWatchBtnShown(btn, true); watchLastTop = top; }
+      } catch (e) {}
+    }
+    document.addEventListener('scroll', onWatchScroll, true);
     function decorateWatch() {
       try {
-        if (location.pathname.indexOf('/watch') !== 0) return;
-        if (document.querySelector('.jet-dl-watch')) return;
-        var anchor = document.querySelector('#player')
-          || document.querySelector('ytmusic-player')
-          || document.querySelector('#movie_player')
-          || document.querySelector('ytm-player')
-          || document.querySelector('.player-container');
+        var legacy = document.querySelector('.jet-dl-watch');
+        if (legacy && legacy.parentNode) legacy.parentNode.removeChild(legacy);
+        var existing = document.getElementById('jet-watch-dl');
+        if (location.pathname.indexOf('/watch') !== 0) {
+          if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+          return;
+        }
+        if (existing) return;
         var btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'jet-dl-watch';
+        btn.id = 'jet-watch-dl';
         btn.textContent = '↓ Download';
         btn.setAttribute('aria-label', 'Download this video with JET');
-        btn.style.cssText = 'display:block;width:calc(100% - 24px);margin:10px 12px;padding:13px 0;border:none;border-radius:12px;background:' + ACCENT + ';color:#fff;font-size:15px;font-weight:700;text-align:center;cursor:pointer;position:relative;z-index:999;';
-        wireDownload(btn, location.href);
-        if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(btn, anchor.nextSibling);
-        else if (document.body) document.body.insertBefore(btn, document.body.firstChild);
+        btn.style.cssText = 'position:fixed;left:16px;right:16px;bottom:18px;z-index:9999;height:52px;border-radius:999px;border:none;background:#FFD60A;color:#111;font-weight:800;font-size:17px;text-align:center;cursor:pointer;padding:0;box-shadow:0 6px 18px rgba(0,0,0,.45);transition:transform .22s ease,opacity .22s ease;transform:translateY(0);opacity:1;';
+        btn.addEventListener('click', function (ev) {
+          try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+          try { if (window.JetBrowserDl) window.JetBrowserDl.download(location.href); } catch (e) {}
+        }, true);
+        btn.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
+        (document.body || document.documentElement).appendChild(btn);
+        try {
+          var se0 = document.scrollingElement || document.documentElement;
+          watchLastTop = se0 ? (se0.scrollTop || 0) : 0;
+        } catch (e) { watchLastTop = 0; }
+        setWatchBtnShown(btn, true);
       } catch (e) {}
     }
     function hidePivotBar() {
@@ -229,6 +266,7 @@ class BrowserActivity : AppCompatActivity() {
 
     private var darkTheme: Boolean = false
     private var chromeBg: Int = Color.WHITE
+    private var chromeText: Int = Color.parseColor("#0F172A")
     private var chromeMuted: Int = Color.GRAY
     private var accentColor: Int = Color.parseColor("#2563EB")
     private var dividerColor: Int = Color.parseColor("#E2E8F0")
@@ -259,11 +297,13 @@ class BrowserActivity : AppCompatActivity() {
         }
         if (darkTheme) {
             chromeBg = Color.parseColor("#0F172A")
+            chromeText = Color.parseColor("#F8FAFC")
             chromeMuted = Color.parseColor("#94A3B8")
             accentColor = Color.parseColor("#60A5FA")
             dividerColor = Color.parseColor("#1E293B")
         } else {
             chromeBg = Color.WHITE
+            chromeText = Color.parseColor("#0F172A")
             chromeMuted = Color.parseColor("#64748B")
             accentColor = Color.parseColor("#2563EB")
             dividerColor = Color.parseColor("#E2E8F0")
@@ -433,56 +473,81 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     /**
-     * JET's own bottom navigation, mirroring the main UI's bar (Home,
-     * Downloads, Library, Settings) in the browser chrome's glyph style.
-     * Home is highlighted while browsing; every item hands off to
+     * JET's own bottom navigation, replicating the main UI's bottom bar
+     * (index.html .nav-btn): 66dp bar with 6dp vertical padding, each item
+     * a 60x32dp pill holding a Lucide icon (20dp outline; the active item
+     * swaps to the 22dp solid icon inside a rgba(59,130,246,0.22) pill)
+     * above an 11sp label (medium, bold + primary color when active).
+     * Home is the active item while browsing; every item hands off to
      * MainActivity and closes the browser.
      */
     private fun buildBottomNav(): LinearLayout {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(chromeBg)
+            setPadding(0, dp(6), 0, dp(6))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(58)
+                dp(66)
             )
         }
+        // (outline icon, solid icon for the active state or 0, label, screen)
         val items = listOf(
-            Triple("⌂", "Home", "home"),
-            Triple("↓", "Downloads", "downloads"),
-            Triple("▤", "Library", "library"),
-            Triple("⚙", "Settings", "settings")
+            NavItem(R.drawable.ic_nav_home, R.drawable.ic_nav_home_solid, "Home", "home"),
+            NavItem(R.drawable.ic_nav_download, 0, "Downloads", "downloads"),
+            NavItem(R.drawable.ic_nav_library, 0, "Library", "library"),
+            NavItem(R.drawable.ic_nav_settings, 0, "Settings", "settings")
         )
         items.forEachIndexed { index, item ->
-            val (glyph, label, screen) = item
-            val color = if (index == 0) accentColor else chromeMuted
+            val active = index == 0
+            val color = if (active) chromeText else chromeMuted
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
                 isClickable = true
-                contentDescription = label
-                setOnClickListener { goToMainScreen(screen) }
+                contentDescription = item.label
+                setOnClickListener { goToMainScreen(item.screen) }
             }
-            val icon = TextView(this).apply {
-                text = glyph
-                gravity = Gravity.CENTER
-                textSize = 19f
-                setTextColor(color)
+            val pill = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(60), dp(32))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(16).toFloat()
+                    setColor(if (active) Color.argb(56, 59, 130, 246) else Color.TRANSPARENT)
+                }
             }
+            val icon = ImageView(this).apply {
+                val size = if (active) dp(22) else dp(20)
+                layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
+                setImageResource(if (active && item.solidIcon != 0) item.solidIcon else item.icon)
+                setColorFilter(color)
+            }
+            pill.addView(icon)
             val text = TextView(this).apply {
-                text = label
+                text = item.label
                 gravity = Gravity.CENTER
-                textSize = 10f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                textSize = 11f
+                if (active) setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(color)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4) }
             }
-            cell.addView(icon)
+            cell.addView(pill)
             cell.addView(text)
             bar.addView(cell)
         }
         return bar
     }
+
+    private data class NavItem(
+        val icon: Int,
+        val solidIcon: Int,
+        val label: String,
+        val screen: String
+    )
 
     /** Bottom-nav hand-off: land on a main screen and close the browser. */
     private fun goToMainScreen(screen: String) {

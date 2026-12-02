@@ -1,8 +1,11 @@
 {
-  "versionCode": 403,
-  "versionName": "0.9.60",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.60/app-universal-release.apk",
+  "versionCode": 404,
+  "versionName": "0.9.61",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.61/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.61 (versionCode 404)",
+    "Watch page gets a SnapTube-style yellow Download pill that hides when you scroll",
+    "Browser: bottom navigation now matches the app's own bottom bar",
     "Bumped app version to 0.9.60 (versionCode 403)",
     "Browser: YouTube's own header bar is hidden on the video watch page",
     "Bumped app version to 0.9.59 (versionCode 402)",
