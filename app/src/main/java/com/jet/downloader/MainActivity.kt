@@ -765,7 +765,13 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         (document.head || document.documentElement).appendChild(st);
       } catch (e) {}
     }
-    var WATCH_HEADER_CSS = 'ytm-header,header,#header-bar,ytmusic-header-renderer,ytmusic-nav-bar,ytm-app-banner,[data-app-banner],.app-banner{display:none !important;visibility:hidden !important;height:0 !important;min-height:0 !important;max-height:0 !important;margin:0 !important;padding:0 !important;overflow:hidden !important} ytm-app,ytmusic-app,#page-manager,ytm-watch{padding-top:0 !important;margin-top:0 !important}';
+    // Hiding the in-flow 48px topbar collapses the watch flow up by
+    // 48px, but the player is position:fixed with top:48px (set by
+    // YouTube's stylesheet, expecting the topbar above it) and does
+    // not move — it then covers the first 48px of content below it,
+    // which is exactly the video title block. Pinning the player to
+    // top:0 restores the alignment: player bottom == metadata top.
+    var WATCH_HEADER_CSS = 'ytm-header,header,#header-bar,ytmusic-header-renderer,ytmusic-nav-bar,ytm-app-banner,[data-app-banner],.app-banner{display:none !important;visibility:hidden !important;height:0 !important;min-height:0 !important;max-height:0 !important;margin:0 !important;padding:0 !important;overflow:hidden !important} ytm-app,ytmusic-app,#page-manager,ytm-watch{padding-top:0 !important;margin-top:0 !important} #player-container-id{top:0 !important}';
     function syncWatchHeader() {
       try {
         var onWatch = location.pathname.indexOf('/watch') === 0;

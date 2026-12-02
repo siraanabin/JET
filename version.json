@@ -1,8 +1,10 @@
 {
-  "versionCode": 413,
-  "versionName": "0.9.70",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.70/app-universal-release.apk",
+  "versionCode": 414,
+  "versionName": "0.9.71",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.71/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.71 (versionCode 414)",
+    "Watch page: the video title is visible again above the Download row",
     "Bumped app version to 0.9.70 (versionCode 413)",
     "Watch page: Download row moved up under the title, headphone plays the audio in the background, more button opens a menu",
     "Browser: pull down at the top of a page to refresh it",
