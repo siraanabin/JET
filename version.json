@@ -1,8 +1,15 @@
 {
-  "versionCode": 417,
-  "versionName": "0.9.74",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.74/app-universal-release.apk",
+  "versionCode": 418,
+  "versionName": "0.9.75",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.75/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.75 (versionCode 418)",
+    "Settings: the engine card now honestly shows the yt-dlp download engine — the Update button is 'Update Engine' (NewPipe Extractor + Media3 are built into the app and update with app releases)",
+    "Engine updates now end with a clear dialog: updated, already latest, no connection, verification failed, failed-but-engine-still-works, or engine not working — with a real Retry",
+    "Fix: a failed engine update no longer blocks automatic update checks for 24 hours",
+    "Downloads are blocked with a clear message when the engine is known to be broken, instead of failing obscurely",
+    "Settings: new Diagnostic Logs replace the old performance timings — app, engine, download and update events that explain failures, with View and Copy Report (no links or private data logged)",
+    "Removed the per-tab loading overlay that flashed while scrolling the YouTube feed",
     "Bumped app version to 0.9.74 (versionCode 417)",
     "YouTube and YT Music now show a JET loading screen while a page loads, so YouTube's own Sign in bar and unstyled pages no longer flash",
     "Fix: the Settings 'Auto detect clipboard link' switch is now respected — OFF means clipboard links are never auto-detected or pasted",

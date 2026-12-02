@@ -977,16 +977,15 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
     // On the real m.youtube app, yt-navigate-start / yt-navigate-
     // finish do NOT reach window listeners (verified against the
     // live page), so JET tracks navigations itself: wrapped
-    // history calls, popstate, link taps and a slow URL poller as
-    // backstop. This drives three features:
-    //  - items 1+3: the native loading overlay (navStarted shows
-    //    it before the unstyled page can flash; pageReady hides it
-    //    once a decorate pass has put JET's UI in place);
+    // history calls, popstate and a slow URL poller as backstop.
+    // This drives two features:
     //  - item 5: the watch-depth count behind __jetHandleBack;
     //  - item 6: per-video playback defaults.
+    // (The v0.9.74 per-pane loading overlay also consumed these
+    // signals via the navStarted / pageReady bridge calls; the
+    // overlay was removed in v0.9.75 on the user's order and the
+    // bridge calls went with it.)
     var jetLastUrl = location.href;
-    var jetNavPending = true;
-    var jetNavStartedAt = Date.now();
     var jetLastWasWatch = location.pathname.indexOf('/watch') === 0;
     var jetWatchDepth = jetLastWasWatch ? 1 : 0;
     var jetSawNonWatch = !jetLastWasWatch;
@@ -994,22 +993,6 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
     var jetLastBackGoUrl = '';
     var jetLastUserTapAt = 0;
     function jetIsWatch() { return location.pathname.indexOf('/watch') === 0; }
-    function jetSignalNavStart() {
-      if (jetNavPending) return;
-      jetNavPending = true;
-      jetNavStartedAt = Date.now();
-      try { if (window.JetBrowserDl && window.JetBrowserDl.navStarted) window.JetBrowserDl.navStarted(); } catch (e) {}
-    }
-    function jetSignalReady() {
-      if (!jetNavPending) return;
-      jetNavPending = false;
-      try { if (window.JetBrowserDl && window.JetBrowserDl.pageReady) window.JetBrowserDl.pageReady(); } catch (e) {}
-    }
-    function jetMaybeReady() {
-      // A decorate pass has run with JET's UI in place; give the
-      // new page a beat to render before lifting the overlay.
-      if (jetNavPending && Date.now() - jetNavStartedAt >= 300) jetSignalReady();
-    }
     function jetOnUrlChanged(viaPopstate) {
       var isWatch = jetIsWatch();
       if (isWatch) {
@@ -1021,7 +1004,6 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       }
       jetLastWasWatch = isWatch;
       jetDefaultsVideoKey = null;
-      jetSignalNavStart();
       schedule();
     }
     function jetCheckUrl() {
@@ -1041,23 +1023,8 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
     } catch (e) {}
     window.addEventListener('popstate', function () { jetPendingPopstate = true; jetCheckUrl(); });
     setInterval(jetCheckUrl, 400);
-    // Safety: never leave the overlay up because a signal chain
-    // broke — mirror of the native auto-hide timeout.
-    setInterval(function () {
-      if (jetNavPending && Date.now() - jetNavStartedAt > 2500) jetSignalReady();
-    }, 1000);
     document.addEventListener('pointerdown', function (ev) {
       jetLastUserTapAt = Date.now();
-      // A tap on a link to another page starts the navigation:
-      // raise the overlay before the unstyled page can flash.
-      try {
-        var n = ev.target;
-        while (n && n.tagName !== 'A') n = n.parentNode;
-        if (n && n.getAttribute('href')) {
-          var target = n.href.split('#')[0];
-          if (target && target !== location.href.split('#')[0]) jetSignalNavStart();
-        }
-      } catch (e) {}
     }, true);
     // Item 5 (v0.9.74): Back on ANY YouTube watch page returns
     // straight to the last non-watch page, skipping intermediate
@@ -1172,7 +1139,7 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         header.parentNode.insertBefore(btn, header.nextSibling);
       } catch (e) {}
     }
-    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); syncFeedChips(); syncMusicNav(); decorateItems(); decorateWatch(); decoratePlaylistPage(); syncItemButtonVisibility(); jetApplyPlaybackDefaults(); jetMaybeReady(); }
+    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); syncFeedChips(); syncMusicNav(); decorateItems(); decorateWatch(); decoratePlaylistPage(); syncItemButtonVisibility(); jetApplyPlaybackDefaults(); }
     var pending = false;
     function schedule() {
       if (pending) return;
@@ -1412,21 +1379,6 @@ class MainActivity : AppCompatActivity() {
     private val browserPanes = arrayOfNulls<WebView>(4)
     private val browserPlaceholders = arrayOfNulls<View>(4)
     private val browserPullRefresh = arrayOfNulls<PanePullToRefresh>(4)
-
-    // Items 1+3 (v0.9.74): per-pane loading overlay. A browser pane
-    // shows YouTube's own chrome (Sign in / Open in app / the
-    // unstyled watch page) until JET's injected script has hidden
-    // and rebuilt its share of the UI; the overlay covers that gap
-    // with a themed loading screen. Shown on page start / SPA
-    // navigation start (bridge navStarted), hidden when the
-    // injected script reports its UI is in place (bridge
-    // pageReady), with an auto-hide timeout as a safety net so it
-    // can never stick.
-    private val browserOverlays = arrayOfNulls<FrameLayout>(4)
-    private val browserOverlaySpinners = arrayOfNulls<ProgressBar>(4)
-    private val browserOverlayLabels = arrayOfNulls<TextView>(4)
-    private val browserOverlayTimeouts = arrayOfNulls<Runnable>(4)
-    private val browserOverlayHandler = Handler(Looper.getMainLooper())
     private val chromeDividers = mutableListOf<View>()
     private val pagerTabLabels = mutableListOf<TextView>()
     private val bottomNavItemViews = mutableListOf<BottomNavItemViews>()
@@ -1512,6 +1464,36 @@ class MainActivity : AppCompatActivity() {
     }
     private val engineUpdateCooldownMs = 24L * 60L * 60L * 1000L
     private val engineUpdateTimestampKey = "last_engine_update_check_ms"
+
+    // ---- Diagnostic log (v0.9.75) ----
+    // Small in-memory ring buffer surfaced in Settings > Diagnostic Logs
+    // alongside the JS-side log. Entries never contain full URLs, tokens
+    // or passwords — hosts and short plain-English text only.
+    private val nativeDiagLog = java.util.ArrayDeque<JSONObject>()
+    private val nativeDiagLock = Any()
+
+    private fun nativeDiag(level: String, category: String, action: String, status: String, error: String, detail: String) {
+        synchronized(nativeDiagLock) {
+            val entry = JSONObject().apply {
+                put("t", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date()))
+                put("level", level)
+                put("category", category)
+                put("action", action)
+                put("status", status)
+                put("error", error)
+                put("detail", detail.take(200))
+            }
+            nativeDiagLog.addLast(entry)
+            while (nativeDiagLog.size > 200) nativeDiagLog.removeFirst()
+        }
+    }
+
+    /** First line of an exception message, capped — never a stack trace. */
+    private fun shortDiagError(error: Throwable?): String =
+        (error?.message?.lineSequence()?.firstOrNull()?.trim().orEmpty()).take(160)
+
+    private fun hostForDiag(url: String): String =
+        runCatching { java.net.URI(url).host ?: "" }.getOrDefault("")
 
     private fun ensureYtDlpInitialized(): Long {
         return try {
@@ -1923,6 +1905,7 @@ class MainActivity : AppCompatActivity() {
         val initialThemeMode = runBlocking { preferencesManager.migrateLegacyThemePreference() }
         AppCompatDelegate.setDefaultNightMode(appCompatNightMode(initialThemeMode))
         applySystemBarTheme(initialThemeMode)
+        nativeDiag("INFO", "APP", "STARTUP", "STARTED", "", "App v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.parseColor(windowBackgroundColor(initialThemeMode))))
         initializeFallbackEngine()
 
@@ -2455,11 +2438,14 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 ensureYtDlpInitialized()
+                val engineVersion = runCatching { YoutubeDL.getInstance().version(applicationContext) }.getOrNull().orEmpty()
+                nativeDiag("INFO", "ENGINE", "INIT", "OK", "", "yt-dlp $engineVersion ready")
                 withContext(Dispatchers.Main) {
                     if (::webView.isInitialized) notifyEngineState()
                 }
             } catch (t: Throwable) {
                 Log.e("JET", "yt-dlp initialization failed; download fallback will retry on demand", t)
+                nativeDiag("ERROR", "ENGINE", "INIT", "FAILED", "", shortDiagError(t))
                 ytDlpReady = false
                 runCatching { diagnosticRecorder.recordInitFailure("yt-dlp", ytDlpInitStep, "initialization_failed"); diagnosticRecorder.flushPending() }
             }
@@ -2489,9 +2475,17 @@ class MainActivity : AppCompatActivity() {
             if (result.optBoolean("ok", false)) {
                 engineUpdatePreferences.edit().putLong(engineUpdateTimestampKey, System.currentTimeMillis()).commit()
             }
+            nativeDiag(
+                if (result.optBoolean("ok", false)) "INFO" else "ERROR",
+                "ENGINE_UPDATE", "UPDATE_NIGHTLY_AUTO",
+                if (result.optBoolean("ok", false)) result.optString("status", "OK") else "FAILED",
+                result.optString("code", ""),
+                result.optString("error", "")
+            )
             // Intentionally discard the result: automatic updates never notify the WebView.
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // Silent by design. The next automatic attempt is after the cooldown.
+            nativeDiag("ERROR", "ENGINE_UPDATE", "UPDATE_NIGHTLY_AUTO", "FAILED", "UNKNOWN", shortDiagError(error))
         } finally {
             engineUpdateInFlight.set(false)
         }
@@ -2510,6 +2504,7 @@ class MainActivity : AppCompatActivity() {
             }
             JSONObject().apply {
                 put("ok", true)
+                put("code", "NONE")
                 put("status", result.first)
                 put("version", result.second)
             }
@@ -2518,20 +2513,44 @@ class MainActivity : AppCompatActivity() {
                 YoutubeDL.getInstance().version(applicationContext)
             }.getOrNull()
             val engineStillUsable = ytDlpReady && !installedVersion.isNullOrBlank()
+            val code = classifyEngineUpdateError(error)
+            val reason = shortDiagError(error)
             JSONObject().apply {
                 put("ok", false)
+                put("code", code)
                 put("recoverable", engineStillUsable)
                 if (engineStillUsable) put("version", installedVersion)
                 put(
                     "error",
                     if (engineStillUsable) {
-                        "Engine update failed; keeping the installed engine. " + (error.message ?: "")
+                        "Engine update failed; keeping the installed engine. " + reason
                     } else {
-                        error.message ?: "Engine update failed"
+                        reason.ifBlank { "Engine update failed" }
                     }
                 )
             }
         }
+    }
+
+    /**
+     * Bucket an engine-update failure for the UI dialogs and the
+     * diagnostic log: a message mentioning checksums/signatures/
+     * verification means the downloaded update could not be trusted;
+     * IO failures (unknown host, timeouts, dropped connections) are
+     * network problems; anything else is UNKNOWN.
+     */
+    private fun classifyEngineUpdateError(error: Throwable): String {
+        var current: Throwable? = error
+        var sawIoFailure = false
+        while (current != null) {
+            if (current is java.io.IOException) sawIoFailure = true
+            val message = (current.message ?: "").lowercase(Locale.US)
+            if (message.contains("checksum") || message.contains("sha256") ||
+                message.contains("signature") || message.contains("verif")
+            ) return "VERIFICATION"
+            current = current.cause
+        }
+        return if (sawIoFailure) "NETWORK" else "UNKNOWN"
     }
 
     private suspend fun runManualEngineUpdate() = withContext(Dispatchers.IO) {
@@ -2540,10 +2559,24 @@ class MainActivity : AppCompatActivity() {
             kotlinx.coroutines.delay(100L)
         }
         try {
-            engineUpdatePreferences.edit()
-                .putLong(engineUpdateTimestampKey, System.currentTimeMillis())
-                .commit()
+            nativeDiag("INFO", "ENGINE_UPDATE", "UPDATE_NIGHTLY", "STARTED", "", "Manual engine update started")
             val result = runEngineUpdateBlocking()
+            // The 24h cooldown timestamp is written ONLY after a
+            // successful update. Writing it before the attempt (the old
+            // behaviour) meant one failed manual update also suppressed
+            // the automatic check for a full day.
+            if (result.optBoolean("ok", false)) {
+                engineUpdatePreferences.edit()
+                    .putLong(engineUpdateTimestampKey, System.currentTimeMillis())
+                    .commit()
+            }
+            nativeDiag(
+                if (result.optBoolean("ok", false)) "INFO" else "ERROR",
+                "ENGINE_UPDATE", "UPDATE_NIGHTLY",
+                if (result.optBoolean("ok", false)) result.optString("status", "OK") else "FAILED",
+                result.optString("code", ""),
+                result.optString("error", "")
+            )
             withContext(Dispatchers.Main) {
                 callJs("onNativeEngineUpdated", result.toString())
             }
@@ -2553,7 +2586,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun notifyEngineState() {
-        callJs("onNativeEngineReady", "true, ${JSONObject.quote("NewPipe v0.24.2 + Media3")}")
+        // Honest label (v0.9.75): the runtime-updatable engine is yt-dlp.
+        // NewPipe Extractor and Media3 are libraries compiled into the
+        // app — they change only with app releases, so they are not
+        // presented as the updatable engine here.
+        val engineVersion = runCatching { YoutubeDL.getInstance().version(applicationContext) }.getOrNull()
+        val label = if (engineVersion.isNullOrBlank()) "yt-dlp engine ready" else "yt-dlp $engineVersion"
+        callJs("onNativeEngineReady", "true, ${JSONObject.quote(label)}")
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -2772,9 +2811,6 @@ class MainActivity : AppCompatActivity() {
                 applyBrowserTheme(wv)
             }
             browserPullRefresh[i]?.refreshColors()
-            browserOverlays[i]?.setBackgroundColor(chromeBg)
-            browserOverlaySpinners[i]?.let { runCatching { it.indeterminateDrawable?.setTint(chromeAccent) } }
-            browserOverlayLabels[i]?.setTextColor(chromeMuted)
         }
         // Item 9: if the MORE pane is sitting on its start page,
         // reload it so the page picks up the new theme.
@@ -3170,18 +3206,6 @@ class MainActivity : AppCompatActivity() {
             val a = youtubeVideoId(session.pageUrl)
             val b = youtubeVideoId(url.trim())
             return a != null && a == b
-        }
-
-        /** Items 1+3: an in-page (SPA) navigation just started. */
-        @JavascriptInterface
-        fun navStarted() {
-            runOnUiThread { showBrowserOverlay(paneIndex) }
-        }
-
-        /** Items 1+3: JET's injected UI is in place on the page. */
-        @JavascriptInterface
-        fun pageReady() {
-            runOnUiThread { hideBrowserOverlay(paneIndex) }
         }
     }
 
@@ -3699,95 +3723,6 @@ v.pause();return false;
         }
     }
 
-    /** Build the loading overlay for a freshly created browser pane. */
-    private fun buildBrowserOverlay(paneIndex: Int, container: FrameLayout) {
-        val spinner = ProgressBar(this).apply {
-            isIndeterminate = true
-            runCatching { indeterminateDrawable?.setTint(chromeAccent) }
-        }
-        val label = TextView(this).apply {
-            text = "JET"
-            textSize = 15f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            letterSpacing = 0.22f
-            setTextColor(chromeMuted)
-            gravity = Gravity.CENTER
-        }
-        val center = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            addView(
-                spinner,
-                LinearLayout.LayoutParams(dp(38), dp(38)).apply { gravity = Gravity.CENTER_HORIZONTAL }
-            )
-            addView(
-                label,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(14); gravity = Gravity.CENTER_HORIZONTAL }
-            )
-        }
-        val overlay = FrameLayout(this).apply {
-            setBackgroundColor(chromeBg)
-            isClickable = true
-            elevation = dp(8).toFloat()
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            addView(
-                center,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.CENTER
-                )
-            )
-            visibility = View.VISIBLE
-        }
-        container.addView(overlay)
-        browserOverlays[paneIndex] = overlay
-        browserOverlaySpinners[paneIndex] = spinner
-        browserOverlayLabels[paneIndex] = label
-        armBrowserOverlayTimeout(paneIndex)
-    }
-
-    private fun armBrowserOverlayTimeout(paneIndex: Int) {
-        browserOverlayTimeouts[paneIndex]?.let { browserOverlayHandler.removeCallbacks(it) }
-        val timeout = Runnable { hideBrowserOverlay(paneIndex) }
-        browserOverlayTimeouts[paneIndex] = timeout
-        browserOverlayHandler.postDelayed(timeout, 4000)
-    }
-
-    /** Show a pane's loading overlay (page / SPA navigation start). */
-    private fun showBrowserOverlay(paneIndex: Int) {
-        val overlay = browserOverlays.getOrNull(paneIndex) ?: return
-        overlay.animate().cancel()
-        overlay.alpha = 1f
-        overlay.visibility = View.VISIBLE
-        armBrowserOverlayTimeout(paneIndex)
-    }
-
-    /** Fade a pane's loading overlay out (JET's UI is in place). */
-    private fun hideBrowserOverlay(paneIndex: Int) {
-        val overlay = browserOverlays.getOrNull(paneIndex) ?: return
-        browserOverlayTimeouts[paneIndex]?.let { browserOverlayHandler.removeCallbacks(it) }
-        browserOverlayTimeouts[paneIndex] = null
-        if (overlay.visibility != View.VISIBLE) return
-        overlay.animate().cancel()
-        overlay.animate()
-            .alpha(0f)
-            .setDuration(180)
-            .withEndAction {
-                if (overlay.alpha == 0f) {
-                    overlay.visibility = View.GONE
-                    overlay.alpha = 1f
-                }
-            }
-            .start()
-    }
-
     /** Route an external "open in browser" request to the right pane. */
     private fun routeBrowserUrl(url: String) {
         val target = url.trim()
@@ -3836,7 +3771,6 @@ v.pause();return false;
         val pullRefresh = PanePullToRefresh(wv)
         browserPullRefresh[index] = pullRefresh
         configureBrowserPane(wv, index)
-        buildBrowserOverlay(index, pullRefresh.container)
         browserPanes[index] = wv
         val placeholder = browserPlaceholders[index]
         val at = if (placeholder != null) pagerView.indexOfChild(placeholder) else -1
@@ -3902,9 +3836,6 @@ v.pause();return false;
 
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                // Items 1+3: cover the pane with the loading overlay
-                // until JET's injected UI is in place.
-                showBrowserOverlay(paneIndex)
                 if (pagerPage == paneIndex) {
                     browserProgressBar.visibility = View.VISIBLE
                     browserProgressBar.progress = 0
@@ -3918,12 +3849,6 @@ v.pause();return false;
                     browserProgressBar.visibility = View.INVISIBLE
                     gateProgressBarVisibility()
                 }
-                // YouTube / YT Music panes hide the overlay through
-                // the injected script's pageReady signal instead —
-                // the page can be "finished" long before JET's UI
-                // has replaced YouTube's own chrome on it. Other
-                // panes have no injected UI to wait for.
-                if (paneIndex == PAGER_TAB_MORE) hideBrowserOverlay(paneIndex)
                 injectBrowserDownloadButtons(wv, url)
             }
 
@@ -4638,6 +4563,7 @@ v.pause();return false;
             try { performLibraryMutation(pending, skipConsentRequest) }
             catch (error: Exception) {
                 pendingLibraryMutation = null
+                nativeDiag("ERROR", "STORAGE", pending.action.uppercase(Locale.US), "FAILED", "", shortDiagError(error))
                 withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, error.message ?: "File operation failed", Toast.LENGTH_LONG).show() }
             }
         }
@@ -4738,6 +4664,7 @@ v.pause();return false;
             // access is still not granted: fail quietly instead of
             // showing the dialog for every file of a batch.
             pendingLibraryMutation = null
+            nativeDiag("WARNING", "STORAGE", pending.action.uppercase(Locale.US), "FAILED", "PERMISSION", "All Files Access not granted")
             withContext(Dispatchers.Main) {
                 Toast.makeText(
                     this@MainActivity,
@@ -4967,6 +4894,15 @@ v.pause();return false;
         fun getDiagnosticSettingsJson(): String = runBlocking { diagnosticRecorder.settingsJson() }
         @JavascriptInterface
         fun getRecentDiagnosticLogsJson(): String = runBlocking { diagnosticRecorder.recentLogsJson() }
+        @JavascriptInterface
+        fun getNativeDiagLogJson(): String {
+            val entries = synchronized(nativeDiagLock) { org.json.JSONArray(java.util.ArrayList(nativeDiagLog)) }
+            return entries.toString()
+        }
+        @JavascriptInterface
+        fun clearNativeDiagLog() {
+            synchronized(nativeDiagLock) { nativeDiagLog.clear() }
+        }
         @JavascriptInterface
         fun setDiagnosticPreference(name: String, enabled: Boolean) {
             lifecycleScope.launch(Dispatchers.IO) {
@@ -5538,10 +5474,12 @@ v.pause();return false;
                         }
                     if (!downloadPrefs.allowMobileData && isMobileDataConnected()) {
                         val blocked = DownloadErrorPayload(downloadId, "Mobile data downloads are disabled in Settings")
+                        nativeDiag("WARNING", "DOWNLOAD", "START", "BLOCKED", "", "Mobile data downloads are disabled in Settings")
                         callJs("onNativeDownloadError", json.encodeToString(blocked))
                         runCatching { DownloadNotificationService.failed(this@MainActivity, downloadId, title, blocked.error) }
                         return@launch
                     }
+                    nativeDiag("INFO", "DOWNLOAD", "START", "STARTED", "", hostForDiag(url))
                     downloadDao.upsert(DownloadEntity(downloadId, title, url, if (isAudio) audioExt.uppercase(Locale.US) else "${maxHeight}p", "", "", if (isAudio) "audio" else "video", thumbnailUrl = thumbnailUrl, resolution = selectedResolution))
                     val resolvedThumbnailUrl = thumbnailUrl
 
@@ -5707,6 +5645,7 @@ v.pause();return false;
                         finishDownloadSuccess(downloadId, url, newFile, if (isAudio) "audio" else "video", resolvedThumbnailUrl, selectedResolution)
                     } else {
                         val fail = DownloadErrorPayload(downloadId, "Output file not found after download")
+                        nativeDiag("ERROR", "DOWNLOAD", "DOWNLOAD", "FAILED", "OUTPUT_MISSING", "Output file not found after download")
                         downloadDao.deleteById(downloadId)
                         runCatching { DownloadNotificationService.failed(this@MainActivity, downloadId, title, fail.error) }
                         callJs("onNativeDownloadError", json.encodeToString(fail))
@@ -5727,6 +5666,7 @@ v.pause();return false;
                         e
                     )
                     notifyEngineUpdateRequired(e)
+                    nativeDiag("ERROR", "DOWNLOAD", "DOWNLOAD", "FAILED", "", shortDiagError(e))
                     lifecycleScope.launch(Dispatchers.IO) { runCatching { diagnosticRecorder.recordFailure("yt-dlp", ytDlpInitStep, "download_failed"); diagnosticRecorder.flushPending() } }
                     val fail = DownloadErrorPayload(downloadId, e.message ?: "Download failed")
                     runCatching { DownloadNotificationService.failed(this@MainActivity, downloadId, title, fail.error) }
@@ -7664,8 +7604,15 @@ v.pause();return false;
                             put("apkSha256", apkSha256)
                             put("releaseUrl", release.optString("html_url", ""))
                         }
+                        nativeDiag(
+                            "INFO", "APK_UPDATE", "CHECK",
+                            if (versionIsNewer) "UPDATE_AVAILABLE" else "UP_TO_DATE",
+                            "",
+                            "Latest v$tagVersion · installed v$installedVersion"
+                        )
                         callJs("onNativeAppUpdateResult", result.toString())
                 } catch (error: Exception) {
+                    nativeDiag("ERROR", "APK_UPDATE", "CHECK", "FAILED", "", shortDiagError(error))
                     val result = JSONObject().apply {
                         put("ok", false)
                         put("manual", isManual)
@@ -7848,6 +7795,7 @@ v.pause();return false;
                             throw IllegalStateException("Downloaded APK size verification failed")
                         }
                         verifyDownloadedApk(apkFile, expectedSha256)
+                        nativeDiag("INFO", "APK_UPDATE", "DOWNLOAD_VERIFY", "OK", "", "Update APK downloaded and checksum verified")
                     }
 
                     pendingVerifiedAppUpdateFile = apkFile
@@ -7857,6 +7805,7 @@ v.pause();return false;
                         "100, ${JSONObject.quote("APK verified · 100% · Ready to update")}, true"
                     )
                 } catch (error: Exception) {
+                    nativeDiag("ERROR", "APK_UPDATE", "DOWNLOAD_VERIFY", "FAILED", "", shortDiagError(error))
                     pendingVerifiedAppUpdateFile = null
                     pendingVerifiedAppUpdateSha256 = null
                     withContext(Dispatchers.IO) {
@@ -7921,7 +7870,9 @@ v.pause();return false;
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     startActivity(installIntent)
+                    nativeDiag("INFO", "APK_UPDATE", "INSTALL", "STARTED", "", "Android installer opened for the verified update APK")
                 } catch (error: Exception) {
+                    nativeDiag("ERROR", "APK_UPDATE", "INSTALL", "FAILED", "", shortDiagError(error))
                     callJs(
                         "onNativeAppUpdateInstallError",
                         JSONObject.quote(error.message ?: "Unable to open Android installer")
