@@ -100,17 +100,198 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
-    .library-thumb-frame { aspect-ratio: 4 / 3; }
-    .library-thumb-square { aspect-ratio: 1 / 1; }
-    .library-thumb-wide { aspect-ratio: 16 / 9; }
-    /* Grid view: a video card spans the full row (YouTube feed pattern), so
-       its wide 16:9 frame never sits beside a tall square audio card. */
-    .library-card-wide { grid-column: 1 / -1; }
-
-    /* Library grid scroll performance: skip off-screen card rendering and
-       drop the card shadow inside the grid (long lists repaint cheaper). */
-    #library-items-container [data-play-title] { content-visibility: auto; contain-intrinsic-size: auto 120px; }
-    #library-items-container .surface-card { box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+    /* ================= Library (prototype rebuild) =================
+       Design follows the user's media-gallery prototype: sticky header,
+       ALL | VIDEO | AUDIO | ALBUM underline tabs, tight 3-column square
+       grid and a player modal. Colors alias the app theme variables so
+       every theme (light/dark/warm/ocean) keeps working. */
+    #screen-library, #lib-media-modal {
+      --lib-surface: var(--bg-surface);
+      --lib-subtle: var(--bg-elevated);
+      --lib-pill: var(--accent-tint);
+      --lib-accent: var(--accent-primary);
+      --lib-accent-hover: var(--accent-hover);
+      --lib-border: var(--border-subtle);
+      --lib-text: var(--text-primary);
+      --lib-secondary: var(--text-secondary);
+      --lib-muted: var(--text-muted);
+    }
+    #screen-library { margin: 0 -16px; }
+    .lib-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background-color: var(--lib-surface);
+      border-bottom: 1px solid var(--lib-border);
+      padding: 12px 12px 0 12px;
+    }
+    .lib-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .lib-title-group { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .lib-title { font-size: 25px; font-weight: 800; letter-spacing: -0.5px; line-height: 1.1; color: var(--lib-text); }
+    .lib-subtitle-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .lib-accent-dot { width: 6px; height: 6px; border-radius: 999px; background-color: var(--lib-accent); flex-shrink: 0; }
+    .lib-subtitle { font-size: 12px; font-weight: 500; color: var(--lib-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lib-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .lib-scan-pill {
+      height: 34px; padding: 0 11px; border-radius: 999px;
+      border: 1px solid var(--lib-border); background-color: var(--lib-pill);
+      color: var(--lib-accent); font-size: 12px; font-weight: 700;
+      display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+      transition: transform 0.14s ease, background-color 0.2s ease;
+    }
+    .lib-scan-pill:active { transform: scale(0.96); }
+    @keyframes libRotateOnce { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .lib-spin { animation: libRotateOnce 0.6s ease-in-out; }
+    .lib-tool-btn {
+      width: 34px; height: 34px; border-radius: 999px;
+      border: 1px solid var(--lib-border); background-color: var(--lib-subtle);
+      color: var(--lib-secondary);
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+      transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+    }
+    .lib-tool-btn.active { background-color: var(--lib-pill); color: var(--lib-accent); }
+    .lib-search-wrap { max-height: 0; opacity: 0; overflow: hidden; margin-bottom: 0; transition: max-height 0.22s ease, opacity 0.18s ease, margin-bottom 0.22s ease; }
+    .lib-search-wrap.open { max-height: 44px; opacity: 1; margin-bottom: 8px; }
+    .lib-search-box { position: relative; display: flex; align-items: center; }
+    .lib-search-icon { position: absolute; left: 11px; color: var(--lib-muted); pointer-events: none; display: flex; align-items: center; }
+    .lib-search-input {
+      width: 100%; height: 36px; padding: 0 32px 0 32px; border-radius: 14px;
+      border: 1px solid var(--lib-border); background-color: var(--lib-subtle);
+      color: var(--lib-text); font-size: 13px; outline: none;
+      transition: border-color 0.18s ease, background-color 0.18s ease;
+    }
+    .lib-search-input:focus { border-color: var(--lib-accent); background-color: var(--lib-surface); }
+    .lib-search-clear {
+      position: absolute; right: 8px; width: 20px; height: 20px; border-radius: 999px; border: none;
+      background-color: rgba(100, 116, 139, 0.16); color: var(--lib-secondary);
+      font-size: 11px; font-weight: 700; display: none; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .lib-search-clear.visible { display: inline-flex; }
+    .lib-tabs { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
+    .lib-tab {
+      position: relative; height: 36px; border: none; background: transparent;
+      font-size: 11.5px; font-weight: 800; letter-spacing: 0.6px; color: var(--lib-muted);
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      transition: color 0.18s ease; font-family: inherit;
+    }
+    .lib-tab:first-child { justify-content: flex-start; }
+    .lib-tab:last-child { justify-content: flex-end; }
+    .lib-tab.active { color: var(--lib-accent); }
+    .lib-tab.active::after {
+      content: ""; position: absolute; bottom: 0; left: 16%; right: 16%;
+      height: 2.5px; border-radius: 99px 99px 0 0; background-color: var(--lib-accent);
+    }
+    .lib-tab:first-child.active::after { left: 0; right: 48%; }
+    .lib-tab:last-child.active::after { left: 44%; right: 0; }
+    .lib-album-bar {
+      display: none; align-items: center; justify-content: space-between;
+      padding: 6px 10px; background-color: var(--lib-subtle);
+      border-bottom: 1px solid var(--lib-border); font-size: 12px; color: var(--lib-text);
+    }
+    .lib-album-bar.visible { display: flex; }
+    .lib-back-album-btn {
+      border: 1px solid var(--lib-border); background-color: var(--lib-surface); color: var(--lib-text);
+      padding: 4px 10px; border-radius: 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; font-family: inherit;
+    }
+    .lib-grid-wrap { padding: 2px; }
+    .lib-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
+    .lib-card {
+      position: relative; aspect-ratio: 1 / 1; border-radius: 11px; overflow: hidden;
+      cursor: pointer; user-select: none; -webkit-user-select: none;
+      background-color: var(--lib-subtle);
+      content-visibility: auto; contain-intrinsic-size: auto 128px;
+    }
+    .lib-card img.lib-art-bg { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .lib-audio-surface { width: 100%; height: 100%; padding: 8px; display: flex; flex-direction: column; justify-content: space-between; color: #ffffff; }
+    .lib-audio-label {
+      font-size: 11px; font-weight: 700; line-height: 1.25;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .lib-doc-surface {
+      width: 100%; height: 100%; padding: 8px 8px 20px; display: flex; flex-direction: column;
+      justify-content: center; align-items: center; gap: 6px; text-align: center;
+      color: var(--lib-secondary); background-color: var(--lib-subtle);
+    }
+    .lib-doc-surface .lib-audio-label { text-shadow: none; color: var(--lib-text); }
+    .lib-album-surface { position: relative; width: 100%; height: 100%; color: #ffffff; }
+    .lib-album-overlay {
+      position: absolute; inset: 0; padding: 8px;
+      background: linear-gradient(to top, rgba(15, 23, 42, 0.85), rgba(15, 23, 42, 0.2));
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .lib-album-badge { align-self: flex-end; font-size: 9.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.24); }
+    .lib-album-meta { display: flex; flex-direction: column; gap: 1px; }
+    .lib-album-name { font-size: 12px; font-weight: 700; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+    .lib-album-count { font-size: 10.5px; opacity: 0.9; }
+    .lib-card-bar {
+      position: absolute; left: 7px; right: 7px; bottom: 6px;
+      display: flex; align-items: center; justify-content: space-between;
+      pointer-events: none; z-index: 2;
+    }
+    .lib-bottom-icon { color: #ffffff; display: inline-flex; align-items: center; justify-content: center; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85)); }
+    .lib-bottom-duration {
+      background: transparent; color: #ffffff; font-size: 11px; font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 0.85);
+    }
+    .lib-empty { display: none; padding: 44px 16px; text-align: center; color: var(--lib-muted); font-size: 13px; }
+    .lib-empty.visible { display: block; }
+    .lib-reveal-sentinel { height: 1px; grid-column: 1 / -1; pointer-events: none; }
+    /* Player / preview modal */
+    .lib-modal-backdrop {
+      position: fixed; inset: 0; z-index: 96; background-color: rgba(15, 23, 42, 0.72);
+      display: none; align-items: center; justify-content: center; padding: 14px;
+    }
+    .lib-modal-backdrop.open { display: flex; }
+    .lib-modal-card {
+      width: 100%; max-width: 400px; background-color: var(--lib-surface); color: var(--lib-text);
+      border: 1px solid var(--lib-border); border-radius: 22px; overflow: hidden;
+      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.3);
+    }
+    .lib-modal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--lib-border); }
+    .lib-modal-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lib-modal-close {
+      width: 30px; height: 30px; border-radius: 10px; border: 1px solid var(--lib-border);
+      background-color: var(--lib-subtle); color: var(--lib-text);
+      font-size: 14px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+    }
+    .lib-modal-body { padding: 12px; }
+    .lib-stage {
+      width: 100%; aspect-ratio: 16 / 10; border-radius: 16px; overflow: hidden; position: relative;
+      display: flex; align-items: center; justify-content: center; margin-bottom: 10px;
+      background-color: var(--lib-subtle);
+    }
+    .lib-stage img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .lib-stage-play {
+      position: absolute; width: 54px; height: 54px; border-radius: 999px; border: none;
+      background-color: rgba(15, 23, 42, 0.55); color: #ffffff; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .lib-eq-bars { display: flex; align-items: flex-end; gap: 5px; height: 44px; }
+    .lib-eq-bar { width: 6px; height: 14px; border-radius: 999px; background-color: #ffffff; transition: height 0.2s ease; }
+    @keyframes libEqBounce { 0%, 100% { height: 10px; } 50% { height: 42px; } }
+    .lib-eq-bars.playing .lib-eq-bar { animation: libEqBounce 0.75s infinite ease-in-out; }
+    .lib-eq-bars.playing .lib-eq-bar:nth-child(2) { animation-delay: 0.12s; }
+    .lib-eq-bars.playing .lib-eq-bar:nth-child(3) { animation-delay: 0.24s; }
+    .lib-eq-bars.playing .lib-eq-bar:nth-child(4) { animation-delay: 0.36s; }
+    .lib-eq-bars.playing .lib-eq-bar:nth-child(5) { animation-delay: 0.18s; }
+    .lib-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .lib-play-btn {
+      padding: 7px 14px; border-radius: 999px; border: none; background-color: var(--lib-accent);
+      color: #ffffff; font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: inherit;
+    }
+    .lib-play-btn:active { background-color: var(--lib-accent-hover); }
+    .lib-scrubber { flex: 1; accent-color: var(--lib-accent); cursor: pointer; min-width: 0; }
+    .lib-time { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--lib-secondary); flex-shrink: 0; }
+    .lib-meta { font-size: 12px; color: var(--lib-muted); }
+    .lib-actions { display: flex; gap: 6px; margin-top: 10px; }
+    .lib-action-btn {
+      flex: 1; padding: 8px 6px; border-radius: 12px; border: 1px solid var(--lib-border);
+      background-color: var(--lib-subtle); color: var(--lib-text);
+      font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
+    }
+    .lib-action-btn.danger { color: var(--status-danger); }
 
     /* Home header stays transparent so no rectangular strip appears behind the JET title. */
 
@@ -493,58 +674,52 @@
       </section>
 
       <!-- ==================== 3. LIBRARY SCREEN ==================== -->
-      <section id="screen-library" class="hidden screen-fade space-y-4">
-        <header class="pt-1 flex items-center justify-between gap-2">
-          <div>
-            <h1 class="text-2xl font-extrabold tracking-tight text-app-text">Library</h1>
-            <p id="library-location-label" class="text-xs font-medium text-app-secondary mt-0.5">Scanning device media…</p>
+      <section id="screen-library" class="hidden screen-fade">
+        <header class="lib-header">
+          <div class="lib-top-row">
+            <div class="lib-title-group">
+              <h1 class="lib-title">Library</h1>
+              <div class="lib-subtitle-line">
+                <span class="lib-accent-dot"></span>
+                <p id="library-location-label" class="lib-subtitle">Scanning device media…</p>
+              </div>
+            </div>
+            <div class="lib-actions">
+              <button id="refresh-library-btn" type="button" class="lib-scan-pill" aria-label="Scan library">
+                <svg id="lib-scan-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
+                <span id="library-item-count" class="tabular-nums">0 files</span>
+              </button>
+              <button id="lib-search-btn" type="button" class="lib-tool-btn" aria-label="Toggle search">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              </button>
+            </div>
           </div>
-          <button id="refresh-library-btn" type="button" class="px-3 py-1.5 rounded-full surface-card text-[11px] font-bold text-app-primary flex items-center gap-1 active:scale-95 transition">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-refresh-cw w-3 h-3" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-            <span id="library-item-count" class="tabular-nums">0 files</span>
-          </button>
+          <div class="lib-search-wrap" id="lib-search-wrap">
+            <div class="lib-search-box">
+              <span class="lib-search-icon">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              </span>
+              <input id="library-search" type="text" class="lib-search-input" placeholder="Search by title, album, or type (video, audio)...">
+              <button id="lib-search-clear" type="button" class="lib-search-clear" aria-label="Clear search">✕</button>
+            </div>
+          </div>
+          <nav class="lib-tabs" aria-label="Media filter tabs">
+            <button type="button" class="lib-tab active" data-lib-tab="ALL">ALL</button>
+            <button type="button" class="lib-tab" data-lib-tab="VIDEO">VIDEO</button>
+            <button type="button" class="lib-tab" data-lib-tab="AUDIO">AUDIO</button>
+            <button type="button" class="lib-tab" data-lib-tab="ALBUM">ALBUM</button>
+          </nav>
         </header>
 
-        <div class="surface-card rounded-2xl border border-app-border px-3.5 py-3 space-y-2 shadow-sm">
-          <div class="flex items-center justify-between gap-2 min-w-0"><p class="text-xs font-extrabold text-app-text shrink-0">Device storage</p><p id="storage-total-label" class="text-[10px] font-semibold text-app-muted tabular-nums text-right truncate">Calculating…</p></div>
-          <div id="storage-progress-bar" class="flex h-2 w-full overflow-hidden rounded-full bg-[#292D35] ring-1 ring-black/5" role="img" aria-label="Storage usage by media type">
-            <span id="storage-audio-segment" class="h-full bg-red-500" style="width:0%"></span><span id="storage-video-segment" class="h-full bg-orange-500" style="width:0%"></span><span id="storage-other-segment" class="h-full bg-green-500" style="width:0%"></span><span id="storage-free-segment" class="h-full bg-[#292D35]" style="width:100%"></span>
-          </div>
-          <div class="flex flex-nowrap items-center justify-between gap-1 whitespace-nowrap text-[10px] leading-tight font-bold tabular-nums overflow-hidden">
-            <span class="inline-flex items-center gap-1 shrink-0 text-app-secondary"><i class="w-1.5 h-1.5 rounded-full bg-red-500"></i>Aud <b id="storage-audio-label" class="text-app-text">0%</b></span>
-            <span class="inline-flex items-center gap-1 shrink-0 text-app-secondary"><i class="w-1.5 h-1.5 rounded-full bg-orange-500"></i>Vid <b id="storage-video-label" class="text-app-text">0%</b></span>
-            <span class="inline-flex items-center gap-1 shrink-0 text-app-secondary"><i class="w-1.5 h-1.5 rounded-full bg-green-500"></i>Oth <b id="storage-other-label" class="text-app-text">0%</b></span>
-            <span class="inline-flex items-center gap-1 shrink-0 text-app-secondary"><i class="w-1.5 h-1.5 rounded-full bg-[#292D35]"></i>Free <b id="storage-free-label" class="text-app-text">0%</b></span>
-          </div>
+        <div class="lib-album-bar" id="lib-album-bar">
+          <div><strong id="lib-album-bar-title">Album</strong><span class="lib-meta" id="lib-album-bar-count"></span></div>
+          <button type="button" class="lib-back-album-btn" id="lib-back-album-btn">All Albums</button>
         </div>
 
-        <div class="surface-card flex items-center gap-2.5 focus-within:!border-app-primary rounded-2xl px-3.5 h-11 transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search w-4 h-4 text-app-muted shrink-0" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input id="library-search" type="text" placeholder="Search downloaded files..."
-            class="bg-transparent text-xs text-app-text placeholder-app-muted focus:outline-none w-full" />
+        <div class="lib-grid-wrap">
+          <div id="library-items-container" class="lib-grid"></div>
+          <div class="lib-empty" id="lib-empty-box">No matching media items found.</div>
         </div>
-
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            <button type="button" data-lib-filter="all" class="lib-filter-btn px-3.5 py-2 rounded-full text-xs font-bold bg-app-primary text-white shadow-sm shrink-0 transition">All</button>
-            <button type="button" data-lib-filter="video" class="lib-filter-btn surface-card px-3.5 py-2 rounded-full text-xs font-bold text-app-secondary shrink-0 transition">Video</button>
-            <button type="button" data-lib-filter="audio" class="lib-filter-btn surface-card px-3.5 py-2 rounded-full text-xs font-bold text-app-secondary shrink-0 transition">Audio</button>
-            <button type="button" data-lib-filter="document" class="lib-filter-btn surface-card px-3.5 py-2 rounded-full text-xs font-bold text-app-secondary shrink-0 transition">Other</button>
-          </div>
-
-          <div class="surface-card flex items-center p-1 rounded-2xl shrink-0">
-            <button id="lib-view-grid" type="button" aria-label="Grid view"
-              class="w-9 h-9 rounded-xl flex items-center justify-center bg-app-primary text-white shadow-sm transition">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-layout-grid w-4 h-4" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
-            </button>
-            <button id="lib-view-list" type="button" aria-label="List view"
-              class="w-9 h-9 rounded-xl flex items-center justify-center text-app-secondary transition">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-list w-4 h-4" aria-hidden="true"><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></svg>
-            </button>
-          </div>
-        </div>
-
-        <div id="library-items-container" class="grid grid-cols-2 gap-3"></div>
       </section>
 
       <!-- ==================== 4. SETTINGS SCREEN ==================== -->
@@ -850,6 +1025,15 @@
 
     <section id="library-rename-modal" class="hidden fixed inset-0 z-[95] bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="library-rename-title"><div class="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl border border-app-border bg-app-surface p-5 shadow-2xl space-y-4"><div class="flex items-center justify-between gap-3"><h3 id="library-rename-title" class="text-base font-extrabold text-app-text">Rename file</h3><button type="button" id="library-rename-close" class="w-9 h-9 rounded-xl bg-app-elevated text-app-secondary flex items-center justify-center" aria-label="Close rename dialog"><i data-lucide="x" class="w-4 h-4"></i></button></div><label for="library-rename-input" class="block text-xs font-bold text-app-secondary">File name</label><input id="library-rename-input" type="text" maxlength="100" autocomplete="off" class="w-full h-12 rounded-2xl border border-app-border bg-app-elevated px-3.5 text-sm font-semibold text-app-text outline-none focus:border-app-primary" placeholder="Enter file name"><p id="library-rename-extension" class="text-[11px] text-app-muted">File extension will be preserved.</p><div class="flex gap-2 pt-1"><button type="button" id="library-rename-cancel" class="h-11 px-4 rounded-2xl bg-app-elevated text-app-secondary text-xs font-bold">Cancel</button><button type="button" id="library-rename-save" class="flex-1 h-11 rounded-2xl bg-app-primary text-white text-xs font-extrabold">Save</button></div></div></section>
     <section id="library-delete-modal" class="hidden fixed inset-0 z-[95] bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="library-delete-title"><div class="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl border border-app-border bg-app-surface p-5 shadow-2xl space-y-4"><div class="flex items-center justify-between gap-3"><h3 id="library-delete-title" class="text-base font-extrabold text-app-text">Delete file?</h3><button type="button" id="library-delete-close" class="w-9 h-9 rounded-xl bg-app-elevated text-app-secondary flex items-center justify-center" aria-label="Close delete dialog"><i data-lucide="x" class="w-4 h-4"></i></button></div><div class="rounded-2xl border border-app-border bg-app-elevated p-3"><p id="library-delete-filename" class="text-sm font-bold text-app-text break-words"></p></div><p class="text-xs leading-5 text-app-secondary">This file will be permanently deleted from your device. This action cannot be undone.</p><div class="flex gap-2 pt-1"><button type="button" id="library-delete-cancel" class="h-11 px-4 rounded-2xl bg-app-elevated text-app-secondary text-xs font-bold">Cancel</button><button type="button" id="library-delete-confirm" class="flex-1 h-11 rounded-2xl bg-app-danger text-white text-xs font-extrabold">Delete</button></div></div></section>
+    <div class="lib-modal-backdrop" id="lib-media-modal" role="dialog" aria-modal="true" aria-labelledby="lib-modal-title">
+      <div class="lib-modal-card">
+        <div class="lib-modal-header">
+          <span class="lib-modal-title" id="lib-modal-title">Preview</span>
+          <button type="button" class="lib-modal-close" id="lib-modal-close" aria-label="Close">✕</button>
+        </div>
+        <div class="lib-modal-body" id="lib-modal-body"></div>
+      </div>
+    </div>
 
     <!-- 1. Format Selection Sheet -->
     <div id="format-modal" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col justify-end">
@@ -1100,6 +1284,8 @@
         libFilter: 'all',
         libView: 'grid',
         libSearch: '',
+        libTab: 'ALL',
+        libAlbum: null,
         ccEnabled: false,
         selectedFormatId: 'vid-1080',
         videoStreamsReady: false,
@@ -1569,7 +1755,8 @@
           if (label) label.textContent = pct.toFixed(1) + '%';
         });
         const fmt = (bytes) => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(1) + ' GB' : bytes >= 1048576 ? (bytes / 1048576).toFixed(0) + ' MB' : (bytes / 1024).toFixed(0) + ' KB';
-        $('storage-total-label').textContent = fmt(used) + ' / ' + fmt(total) + ' · ' + fmt(free) + ' free';
+        const storageTotalLabel = $('storage-total-label');
+        if (storageTotalLabel) storageTotalLabel.textContent = fmt(used) + ' / ' + fmt(total) + ' · ' + fmt(free) + ' free';
       };
 
       function applyClipboardToggle(enabled, persist = true) {
@@ -2184,35 +2371,21 @@
         const container = $('library-items-container');
         if (container && safePath) {
           const card = Array.from(container.querySelectorAll('[data-file-path]')).find((node) => node.dataset.filePath === safePath);
-          if (card && card.dataset.mediaType === 'audio') {
-            const disc = card.querySelector('.relative.w-20.h-20, .relative.w-14.h-14');
-            if (disc) {
-              const sizeClass = disc.classList.contains('w-14') ? 'w-14 h-14' : 'w-20 h-20';
-              disc.outerHTML = vinylDiscMarkup(thumbnailUrl, sizeClass);
+          if (card && card.hasAttribute('data-lib-card')) {
+            // New prototype grid: rebuild the card's art layer so a real
+            // thumbnail replaces the generated gradient surface in place.
+            const fresh = (Array.isArray(state.library) ? state.library : []).find((entry) => entry.filePath === safePath)
+              || (Array.isArray(state.libraryScanBuffer) ? state.libraryScanBuffer.find((entry) => entry.filePath === safePath) : null);
+            if (fresh && libraryArtworkUrl(fresh)) {
+              card.innerHTML = libCardInnerHtml(fresh);
               card.dataset.thumbnailLoaded = 'true';
               delete card.dataset.thumbnailRequested;
-              if (libraryThumbnailObserver) libraryThumbnailObserver.unobserve(card);
+              delete card.dataset.needsThumb;
+              if (libThumbObserver) libThumbObserver.unobserve(card);
             }
           }
-          const img = card && card.querySelector('[data-library-thumbnail]');
-          if (img) {
-            img.onload = () => {
-              img.classList.remove('opacity-0');
-              img.classList.add('opacity-100');
-              card.dataset.thumbnailLoaded = 'true';
-              delete card.dataset.thumbnailRequested;
-              if (libraryThumbnailObserver) libraryThumbnailObserver.unobserve(card);
-            };
-            img.onerror = () => {
-              img.remove();
-              delete card.dataset.thumbnailRequested;
-              delete card.dataset.thumbnailLoaded;
-            };
-            img.src = thumbnailUrl;
-            delete card.dataset.thumbnailRequested;
-            if (libraryThumbnailObserver) libraryThumbnailObserver.unobserve(card);
-          }
         }
+        if (safePath && typeof libModalArtworkUpdated === 'function') libModalArtworkUpdated(safePath, thumbnailUrl);
         const card = $('latest-download-card');
         if (!safePath || card.dataset.filePath === safePath) {
           let cached={}; try{cached=JSON.parse(localStorage.getItem('jet-latest-saved-file-v1')||'{}')||{};}catch(_){}
@@ -2263,18 +2436,6 @@
         // it must never outrank or block a file's own thumbnail.
         if (url === MX_ART_PLACEHOLDER) return '';
         return url;
-      }
-
-      // Small type badge overlaid on a Library thumbnail so music vs video
-      // is recognisable from the image itself: dark translucent chip,
-      // bottom-left, white inline-SVG icon (play triangle / music note).
-      function libraryTypeBadge(type, small) {
-        if (type !== 'audio' && type !== 'video') return '';
-        const box = small ? 'w-[18px] h-[18px] rounded-[5px] bottom-1 left-1' : 'w-5 h-5 rounded-md bottom-1.5 left-1.5';
-        const icon = type === 'audio'
-          ? '<svg viewBox="0 0 24 24" width="' + (small ? 10 : 11) + '" height="' + (small ? 10 : 11) + '" fill="#fff" aria-hidden="true"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>'
-          : '<svg viewBox="0 0 24 24" width="' + (small ? 10 : 11) + '" height="' + (small ? 10 : 11) + '" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
-        return '<span class="absolute z-10 ' + box + ' bg-black/60 flex items-center justify-center pointer-events-none" aria-hidden="true">' + icon + '</span>';
       }
 
       // The native scan is multi-pass (downloads pass, then MediaStore video,
@@ -2827,71 +2988,192 @@
         return `<div class="relative ${sizeClass} rounded-xl overflow-hidden bg-[#141923] shrink-0"><img src="${art}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${MX_ART_PLACEHOLDER}'" class="absolute inset-0 w-full h-full object-cover"></div>`;
       }
 
-      let libraryThumbnailObserver = null;
-      let libraryRevealObserver = null;
-      let libraryPendingItems = [];
-      let libraryPendingOffset = 0;
-      let libraryPendingGeneration = 0;
-      let libraryPendingRenderItem = null;
+      // ================= Library (prototype rebuild) =================
+      // Data layer (onNativeLibraryChunk, dedupeLibraryItems,
+      // libraryArtworkUrl, onNativeFileThumbnail) is unchanged above; this
+      // block is only rendering + interaction for the new design:
+      // sticky header, ALL | VIDEO | AUDIO | ALBUM tabs, 3-column square
+      // grid, folder albums and a player modal wired to the native music
+      // service / native video player.
+      var libThumbObserver = null;
+      var libRevealObserver = null;
+      var libModalItem = null;
+      var libModalScrubbing = false;
+      var libThumbConsumerSeq = 0;
+      var libPendingEntries = [];
+      var libPendingOffset = 0;
+      var libPendingGeneration = 0;
 
-      function observeLibraryRevealSentinel(container, generation) {
-        const sentinel = container && container.querySelector('[data-library-reveal-sentinel]');
-        if (!sentinel || generation !== libraryRenderGeneration || libraryPendingOffset >= libraryPendingItems.length) return;
-        if (!('IntersectionObserver' in window)) {
-          const template = document.createElement('template');
-          template.innerHTML = libraryPendingItems.slice(libraryPendingOffset).map((item, index) => libraryPendingRenderItem(item, libraryPendingOffset + index)).join('');
-          container.insertBefore(template.content, sentinel);
-          libraryPendingOffset = libraryPendingItems.length;
-          sentinel.remove();
-          observeLibraryThumbnails(container);
-          refreshIcons(container);
-          return;
+      const LIB_VIDEO_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>';
+      const LIB_AUDIO_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
+      const LIB_DOC_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path></svg>';
+      const LIB_DOC_ICON_BIG = '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M9 13h6"></path><path d="M9 17h6"></path></svg>';
+      const LIB_PLAY_ICON_BIG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>';
+      // Gradient pairs + motifs ported from the prototype's
+      // createSvgDataUrl artwork generator.
+      const LIB_GRADIENTS = [
+        ['#f97316', '#db2777', 'waves'], ['#2563eb', '#7c3aed', 'rings'],
+        ['#059669', '#0284c7', 'peaks'], ['#1e293b', '#4f46e5', 'city'],
+        ['#d97706', '#dc2626', 'rings'], ['#0891b2', '#2563eb', 'waves'],
+        ['#4f46e5', '#0f766e', 'rings'], ['#7c3aed', '#ec4899', 'city'],
+        ['#0d9488', '#3b82f6', 'rings'], ['#db2777', '#7c3aed', 'waves'],
+        ['#0284c7', '#0d9488', 'peaks'], ['#b45309', '#1e293b', 'city']
+      ];
+
+      function libEsc(value) {
+        return String(value == null ? '' : value)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+      function libHash(text) {
+        let h = 0;
+        const s = String(text || '');
+        for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+        return Math.abs(h);
+      }
+      function libGradientFor(item) {
+        const key = (item && (item.filePath || item.title)) || 'jet';
+        return LIB_GRADIENTS[libHash(key) % LIB_GRADIENTS.length];
+      }
+      function libSvgDataUrl(colorStart, colorEnd, motif) {
+        let shapes = '';
+        if (motif === 'waves') {
+          shapes = '<circle cx="150" cy="40" r="36" fill="rgba(255,255,255,0.22)"/>'
+            + '<path d="M0 130 Q50 105 100 130 T200 130 V200 H0 Z" fill="rgba(255,255,255,0.25)"/>'
+            + '<path d="M0 155 Q50 135 100 155 T200 155 V200 H0 Z" fill="rgba(15,23,42,0.3)"/>';
+        } else if (motif === 'peaks') {
+          shapes = '<circle cx="48" cy="48" r="22" fill="rgba(255,255,255,0.28)"/>'
+            + '<polygon points="0,200 75,85 150,200" fill="rgba(255,255,255,0.22)"/>'
+            + '<polygon points="85,200 155,95 215,200" fill="rgba(15,23,42,0.32)"/>';
+        } else if (motif === 'city') {
+          shapes = '<rect x="20" y="90" width="32" height="110" rx="3" fill="rgba(255,255,255,0.2)"/>'
+            + '<rect x="62" y="60" width="40" height="140" rx="3" fill="rgba(255,255,255,0.28)"/>'
+            + '<rect x="112" y="105" width="30" height="95" rx="3" fill="rgba(15,23,42,0.28)"/>'
+            + '<rect x="150" y="75" width="34" height="125" rx="3" fill="rgba(255,255,255,0.22)"/>';
+        } else {
+          shapes = '<circle cx="100" cy="100" r="68" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="14"/>'
+            + '<circle cx="100" cy="100" r="32" fill="rgba(255,255,255,0.2)"/>';
         }
-        if (!libraryRevealObserver) {
-          libraryRevealObserver = new IntersectionObserver((entries) => {
-            entries.forEach((entry) => {
-              if (!entry.isIntersecting) return;
-              const target = entry.target;
-              libraryRevealObserver.unobserve(target);
-              const host = target.parentElement;
-              if (!host || host.id !== 'library-items-container' || libraryPendingGeneration !== libraryRenderGeneration) return;
-              const activeGeneration = libraryRenderGeneration;
-              const end = Math.min(libraryPendingOffset + 30, libraryPendingItems.length);
-              const batch = libraryPendingItems.slice(libraryPendingOffset, end);
-              if (!batch.length) { target.remove(); return; }
-              const fragment = document.createElement('template');
-              fragment.innerHTML = batch.map((item, index) => libraryPendingRenderItem(item, libraryPendingOffset + index)).join('');
-              const batchCards = Array.from(fragment.content.querySelectorAll('[data-play-title]'));
-              refreshIcons(fragment.content);
-              host.insertBefore(fragment.content, target);
-              libraryPendingOffset = end;
-              if (libraryThumbnailObserver) batchCards.forEach((card) => {
-                if ((card.dataset.mediaType === 'video' || card.dataset.mediaType === 'audio') && card.dataset.fileUri) libraryThumbnailObserver.observe(card);
-              });
-              if (libraryPendingOffset >= libraryPendingItems.length) target.remove();
-              else observeLibraryRevealSentinel(host, activeGeneration);
-            });
-          }, { root: document.getElementById('scroll-container'), rootMargin: '800px 0px', threshold: 0.01 });
-        }
-        libraryRevealObserver.observe(sentinel);
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+          + '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+          + '<stop offset="0%" stop-color="' + colorStart + '"/>'
+          + '<stop offset="100%" stop-color="' + colorEnd + '"/>'
+          + '</linearGradient></defs>'
+          + '<rect width="200" height="200" fill="url(#g)"/>' + shapes + '</svg>';
+        return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+      }
+      function libGradientArtUrl(item) {
+        const g = libGradientFor(item);
+        return libSvgDataUrl(g[0], g[1], g[2]);
+      }
+      // JET has no album field; the parent folder name is the album.
+      function libFolderOf(item) {
+        const parts = String((item && item.filePath) || '').split('/').filter(Boolean);
+        return parts.length >= 2 ? parts[parts.length - 2] : 'Unknown';
+      }
+      function libDurationText(item) {
+        const d = String((item && item.duration) || '').trim();
+        return d && d !== '0:00' ? d : '';
+      }
+      function libItemDurationSec(item) {
+        const parts = String((item && item.duration) || '').trim().split(':').map((x) => Number(x));
+        if (!parts.length || parts.some((n) => !Number.isFinite(n))) return 0;
+        return parts.reduce((acc, n) => acc * 60 + n, 0);
+      }
+      function libFmtTime(sec) {
+        const total = Math.max(0, Math.floor(Number(sec) || 0));
+        return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
       }
 
-      let libraryThumbnailConsumerSequence = 0;
-      // On Library entry, avoid showing the generic play-icon placeholder in the first viewport.
-      // Cards revealed later while scrolling keep the normal placeholder behavior.
-      let libraryInitialThumbnailMode = false;
-      function observeLibraryThumbnails(root) {
+      function libCardBottomBar(item) {
+        const type = item.type || 'video';
+        const icon = type === 'audio' ? LIB_AUDIO_ICON : type === 'document' ? LIB_DOC_ICON : LIB_VIDEO_ICON;
+        const dur = libDurationText(item);
+        return '<div class="lib-card-bar"><span class="lib-bottom-icon">' + icon + '</span>'
+          + (dur ? '<span class="lib-bottom-duration">' + libEsc(dur) + '</span>' : '<span></span>') + '</div>';
+      }
+      function libCardInnerHtml(item) {
+        const type = item.type || 'video';
+        const art = libraryArtworkUrl(item);
+        if (art) {
+          return '<img data-library-thumbnail class="lib-art-bg" src="' + libEsc(art) + '" alt="" loading="lazy" decoding="async">'
+            + libCardBottomBar(item);
+        }
+        if (type === 'audio') {
+          const g = libGradientFor(item);
+          return '<div class="lib-audio-surface" style="background:linear-gradient(135deg,' + g[0] + ',' + g[1] + ')">'
+            + '<div class="lib-audio-label">' + libEsc(item.title || 'Unknown') + '</div></div>'
+            + libCardBottomBar(item);
+        }
+        if (type === 'document') {
+          return '<div class="lib-doc-surface"><span>' + LIB_DOC_ICON_BIG + '</span>'
+            + '<div class="lib-audio-label">' + libEsc(item.title || 'File') + '</div></div>'
+            + libCardBottomBar(item);
+        }
+        return '<img class="lib-art-bg" src="' + libGradientArtUrl(item) + '" alt="" loading="lazy" decoding="async">'
+          + libCardBottomBar(item);
+      }
+      function libCardHtml(item) {
+        const hasArt = !!libraryArtworkUrl(item);
+        return '<div class="lib-card" data-lib-card data-file-path="' + libEsc(item.filePath || '') + '"'
+          + ' data-file-uri="' + libEsc(item.fileUri || '') + '"'
+          + ' data-media-type="' + libEsc(item.type || 'video') + '"'
+          + (hasArt ? ' data-thumbnail-loaded="true"' : ' data-needs-thumb="1"')
+          + ' role="button" tabindex="0" aria-label="' + libEsc(item.title || 'Media') + '">'
+          + libCardInnerHtml(item) + '</div>';
+      }
+      function libAlbumCardHtml(album) {
+        const cover = album.items.find((entry) => libraryArtworkUrl(entry)) || album.items[0] || { title: album.name, filePath: album.name };
+        const art = libraryArtworkUrl(cover);
+        const bg = art
+          ? '<img class="lib-art-bg" src="' + libEsc(art) + '" alt="" loading="lazy" decoding="async">'
+          : '<img class="lib-art-bg" src="' + libGradientArtUrl(cover) + '" alt="" loading="lazy" decoding="async">';
+        return '<div class="lib-card" data-lib-album="' + libEsc(album.name) + '" role="button" tabindex="0" aria-label="' + libEsc(album.name) + '">'
+          + '<div class="lib-album-surface">' + bg
+          + '<div class="lib-album-overlay"><span class="lib-album-badge">ALBUM</span>'
+          + '<div class="lib-album-meta"><div class="lib-album-name">' + libEsc(album.name) + '</div>'
+          + '<div class="lib-album-count">' + album.items.length + ' items</div></div></div></div></div>';
+      }
+
+      function libFilteredItems() {
+        const query = state.libSearch.trim().toLocaleLowerCase();
+        const tab = state.libTab || 'ALL';
+        return dedupeLibraryItems(state.library).filter((item) => {
+          if (tab === 'VIDEO' && item.type !== 'video') return false;
+          if (tab === 'AUDIO' && item.type !== 'audio') return false;
+          if (tab === 'ALBUM' && state.libAlbum && libFolderOf(item) !== state.libAlbum) return false;
+          if (query) {
+            const haystack = (String(item.title || '') + ' ' + String(item.type || '') + ' ' + libFolderOf(item)).toLocaleLowerCase();
+            if (!haystack.includes(query)) return false;
+          }
+          return true;
+        });
+      }
+      function libAlbums() {
+        const query = state.libSearch.trim().toLocaleLowerCase();
+        const byName = new Map();
+        dedupeLibraryItems(state.library).forEach((item) => {
+          const name = libFolderOf(item);
+          if (!byName.has(name)) byName.set(name, []);
+          byName.get(name).push(item);
+        });
+        return Array.from(byName.entries())
+          .map(([name, items]) => ({ name, items }))
+          .filter((album) => !query || album.name.toLocaleLowerCase().includes(query));
+      }
+
+      // Ask native for real thumbnails for cards that currently show a
+      // generated surface; onNativeFileThumbnail swaps the art in place.
+      function libObserveThumbRequests(root) {
         if (!root || !window.JetAndroid || typeof window.JetAndroid.requestFileThumbnail !== 'function') return;
-        if (!libraryThumbnailObserver && 'IntersectionObserver' in window) {
-          libraryThumbnailObserver = new IntersectionObserver((entries) => {
+        if (!libThumbObserver && 'IntersectionObserver' in window) {
+          libThumbObserver = new IntersectionObserver((entries) => {
             entries.forEach((entry) => {
               const card = entry.target;
-              const filePath = card.dataset.filePath || '';
-              const fileUri = card.dataset.fileUri || '';
               if (!entry.isIntersecting) {
                 if (card.dataset.thumbnailRequested === 'true' && card.dataset.thumbnailLoaded !== 'true') {
                   if (window.JetAndroid.cancelFileThumbnail) {
-                    window.JetAndroid.cancelFileThumbnail(filePath, fileUri, card.dataset.thumbnailConsumer || '');
+                    window.JetAndroid.cancelFileThumbnail(card.dataset.filePath || '', card.dataset.fileUri || '', card.dataset.thumbnailConsumer || '');
                   }
                   delete card.dataset.thumbnailRequested;
                 }
@@ -2899,245 +3181,363 @@
               }
               if (card.dataset.thumbnailRequested === 'true' || card.dataset.thumbnailLoaded === 'true') return;
               card.dataset.thumbnailRequested = 'true';
-              card.dataset.thumbnailConsumer = card.dataset.thumbnailConsumer || ('library-card-' + (++libraryThumbnailConsumerSequence));
-              const frame = card.querySelector('.relative.library-thumb-frame, .w-12.h-12, .w-16.h-16');
-              if (frame && card.dataset.mediaType === 'video' && !frame.querySelector('[data-library-thumbnail]')) {
-                const img = document.createElement('img');
-                img.dataset.libraryThumbnail = 'true';
-                img.alt = '';
-                img.loading = libraryInitialThumbnailMode ? 'eager' : 'lazy';
-                img.decoding = 'async';
-                img.className = 'absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-150';
-                img.onload = () => { img.classList.remove('opacity-0'); img.classList.add('opacity-100'); };
-                img.onerror = () => { img.remove(); delete card.dataset.thumbnailRequested; };
-                frame.appendChild(img);
-              }
-              window.JetAndroid.requestFileThumbnail(filePath, fileUri, card.dataset.thumbnailConsumer);
+              card.dataset.thumbnailConsumer = card.dataset.thumbnailConsumer || ('library-card-' + (++libThumbConsumerSeq));
+              window.JetAndroid.requestFileThumbnail(card.dataset.filePath || '', card.dataset.fileUri || '', card.dataset.thumbnailConsumer);
             });
           }, { root: document.getElementById('scroll-container'), rootMargin: '240px 0px', threshold: 0.01 });
         }
-        if (libraryThumbnailObserver) {
-          root.querySelectorAll('[data-play-title][data-media-type="video"][data-file-uri], [data-play-title][data-media-type="audio"][data-file-uri]').forEach((card) => {
-            if (card.dataset.thumbnailLoaded !== 'true') libraryThumbnailObserver.observe(card);
+        if (libThumbObserver) {
+          root.querySelectorAll('[data-needs-thumb]').forEach((card) => {
+            if (card.dataset.thumbnailLoaded !== 'true') libThumbObserver.observe(card);
           });
         }
       }
 
+      function libObserveRevealSentinel(container, generation) {
+        const sentinel = container && container.querySelector('[data-lib-reveal-sentinel]');
+        if (!sentinel || generation !== libraryRenderGeneration || libPendingOffset >= libPendingEntries.length) return;
+        if (!('IntersectionObserver' in window)) {
+          const template = document.createElement('template');
+          template.innerHTML = libPendingEntries.slice(libPendingOffset).join('');
+          container.insertBefore(template.content, sentinel);
+          libPendingOffset = libPendingEntries.length;
+          sentinel.remove();
+          libObserveThumbRequests(container);
+          return;
+        }
+        if (!libRevealObserver) {
+          libRevealObserver = new IntersectionObserver((entries) => {
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting) return;
+              const target = entry.target;
+              libRevealObserver.unobserve(target);
+              const host = target.parentElement;
+              if (!host || host.id !== 'library-items-container' || libPendingGeneration !== libraryRenderGeneration) return;
+              const end = Math.min(libPendingOffset + 30, libPendingEntries.length);
+              const batch = libPendingEntries.slice(libPendingOffset, end);
+              if (!batch.length) { target.remove(); return; }
+              const fragment = document.createElement('template');
+              fragment.innerHTML = batch.join('');
+              host.insertBefore(fragment.content, target);
+              libPendingOffset = end;
+              libObserveThumbRequests(host);
+              if (libPendingOffset >= libPendingEntries.length) target.remove();
+              else libObserveRevealSentinel(host, libraryRenderGeneration);
+            });
+          }, { root: document.getElementById('scroll-container'), rootMargin: '800px 0px', threshold: 0.01 });
+        }
+        libRevealObserver.observe(sentinel);
+      }
+
       function renderLibrary() {
         const renderStartedAt = performance.now();
-        if (libraryRevealObserver) libraryRevealObserver.disconnect();
-        const filterStartedAt = renderStartedAt;
-        const filterKey = state.libraryDataRevision + '|' + state.libFilter + '|' + state.libSearch;
+        if (libRevealObserver) libRevealObserver.disconnect();
+        const tab = state.libTab || 'ALL';
+        const albumsMode = tab === 'ALBUM' && !state.libAlbum;
+        const filterKey = state.libraryDataRevision + '|' + tab + '|' + (state.libAlbum || '') + '|' + state.libSearch;
         if (libraryFilteredCacheKey !== filterKey) {
-          const query = state.libSearch.trim().toLocaleLowerCase();
-          libraryFilteredCache = dedupeLibraryItems(state.library).filter((item) =>
-            (state.libFilter === 'all' || item.type === state.libFilter) &&
-            (!query || String(item.title || '').toLocaleLowerCase().includes(query))
-          );
+          libraryFilteredCache = libFilteredItems();
           libraryFilteredCacheKey = filterKey;
         }
         const filtered = libraryFilteredCache;
-        const filterMs = performance.now() - filterStartedAt;
-
-        $('library-item-count').textContent = `${state.library.length} files`;
+        $('library-item-count').textContent = state.library.length + ' files';
         const container = $('library-items-container');
-        // A compact revision key avoids serializing every media row on each visit.
-        const renderKey = state.libraryDataRevision + '|' + state.libView + '|' + state.libFilter + '|' + state.libSearch + '|' + state.libraryGridColumns + '|' + filtered.length;
+        const emptyBox = $('lib-empty-box');
+        const albumBar = $('lib-album-bar');
+        if (albumBar) {
+          const inAlbum = tab === 'ALBUM' && !!state.libAlbum;
+          albumBar.classList.toggle('visible', inAlbum);
+          if (inAlbum) {
+            $('lib-album-bar-title').textContent = state.libAlbum;
+            $('lib-album-bar-count').textContent = ' · ' + filtered.length + ' items';
+          }
+        }
+        const entries = albumsMode ? libAlbums().map(libAlbumCardHtml) : filtered.map(libCardHtml);
+        const renderKey = filterKey + '|' + entries.length + '|' + (albumsMode ? 'albums' : 'items');
         if (container.dataset.renderKey === renderKey) {
           window.__jetLibraryRenderPerf = {
             skipped: true, totalMs: Number((performance.now() - renderStartedAt).toFixed(2)),
-            filterMs: Number(filterMs.toFixed(2)), items: filtered.length,
-            domCards: container.querySelectorAll('[data-play-title]').length,
-            domNodes: container.childElementCount, view: state.libView
+            items: filtered.length, domCards: container.querySelectorAll('[data-lib-card],[data-lib-album]').length,
+            domNodes: container.childElementCount, view: tab
           };
-          console.info('[JET-Library-Perf] render_skip', JSON.stringify(window.__jetLibraryRenderPerf));
           return;
         }
         container.dataset.renderKey = renderKey;
         const generation = ++libraryRenderGeneration;
-        container.className = state.libView === 'grid' ? 'grid gap-1 items-start' : 'space-y-1';
-        container.style.gridTemplateColumns = state.libView === 'grid' ? 'repeat(' + state.libraryGridColumns + ', minmax(0, 1fr))' : '';
-
-        if (filtered.length === 0) {
-          container.className = 'block';
-          container.innerHTML = `<div class="surface-card rounded-3xl p-8 text-center text-xs text-app-secondary">No media found. Allow media access and refresh the Library.</div>`;
+        if (!entries.length) {
+          container.innerHTML = '';
+          if (emptyBox) emptyBox.classList.add('visible');
+          libPendingEntries = [];
+          libPendingOffset = 0;
+          window.__jetLibraryRenderPerf = {
+            skipped: false, totalMs: Number((performance.now() - renderStartedAt).toFixed(2)),
+            items: filtered.length, initialBatch: 0, domCards: 0, domNodes: 0, view: tab
+          };
           return;
         }
-
-        // Sectioned grid: group the filtered items into Videos / Music /
-        // Other sections (in that order, preserving the existing order
-        // within each section) so every grid row holds same-shaped cards —
-        // half-width 16:9 videos, square music cards, 4:3 documents — and a
-        // long video collection no longer means endless full-width rows.
-        // A specific filter tab yields a single section and no header.
-        // The list view keeps the flat filtered order and no headers.
-        const sectionDefs = [
-          { key: 'video', label: 'Videos', match: (entry) => entry.type === 'video' },
-          { key: 'audio', label: 'Music', match: (entry) => entry.type === 'audio' },
-          { key: 'other', label: 'Other', match: (entry) => entry.type !== 'video' && entry.type !== 'audio' }
-        ];
-        const showSectionHeaders = state.libView === 'grid' && state.libFilter === 'all';
-        let orderedItems = filtered;
-        const sectionHeaderBefore = new Map();
-        const loneAudioItems = new Set();
-        if (state.libView === 'grid') {
-          const sections = sectionDefs
-            .map((def) => ({ ...def, items: filtered.filter(def.match) }))
-            .filter((section) => section.items.length > 0);
-          orderedItems = sections.flatMap((section) => section.items);
-          if (showSectionHeaders) {
-            sections.forEach((section, sectionIndex) => {
-              sectionHeaderBefore.set(section.items[0], `
-              <div class="flex items-baseline gap-2 px-0.5 ${sectionIndex === 0 ? 'pt-1' : 'pt-3'} pb-1" style="grid-column:1/-1">
-                <span class="text-[11px] font-extrabold uppercase tracking-wider text-app-secondary">${section.label}</span>
-                <span class="text-[10px] font-bold text-app-muted tabular-nums">${section.items.length}</span>
-              </div>`);
-            });
-          }
-          // Lone-audio rule, scoped to the Music section: music cards fill
-          // rows of state.libraryGridColumns, so only the section's last row
-          // can be partial; a music card left alone in it renders as a
-          // full-width horizontal card instead of a half-empty row.
-          const columns = Math.max(1, Number(state.libraryGridColumns) || 2);
-          const musicSection = sections.find((section) => section.key === 'audio');
-          if (musicSection) {
-            let rowPending = 0;
-            let lastItem = null;
-            musicSection.items.forEach((entry) => {
-              rowPending++;
-              lastItem = entry;
-              if (rowPending >= columns) rowPending = 0;
-            });
-            if (rowPending === 1 && lastItem) loneAudioItems.add(lastItem);
-          }
-        }
-
-        const renderItem = (item, index) => {
-          const icon = item.type === 'audio' ? 'music' : item.type === 'document' ? 'file-text' : 'play';
-          const accent = /^#[0-9A-Fa-f]{6}$/.test(item.dominantColor || '') ? item.dominantColor : '#20242E';
-          const audioBackground = 'background:linear-gradient(135deg,' + accent + ' 0%,#171A20 78%)';
-          if (state.libView === 'grid') {
-            if (loneAudioItems.has(item)) {
-              return `
-              <div data-play-title="${item.title}" data-file-path="${item.filePath || ''}" data-file-uri="${item.fileUri || ''}" data-media-type="${item.type || 'video'}"
-                class="surface-card rounded-2xl p-3 flex items-center gap-3 cursor-pointer active:scale-[0.99] transition min-w-0 library-card-wide">
-                <div class="relative w-24 h-24 rounded-2xl text-white flex items-center justify-center shrink-0 overflow-hidden" style="${audioBackground}">
-                  <img data-library-thumbnail src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover bg-[#141923]">
-                  ${libraryTypeBadge(item.type, true)}
-                </div>
-                <div class="flex-1 min-w-0">
-                  <p class="text-xs font-bold text-app-text truncate">${item.title}</p>
-                  <p class="mt-1 flex items-center gap-1.5 text-[11px] text-app-secondary truncate tabular-nums">
-                    <span class="shrink-0">🎵</span>
-                    <span class="truncate">${item.duration || item.format || 'Media'} ${item.size ? ' | ' + item.size : ''}${item.resolution ? ' | ' + item.resolution : ''}</span>
-                  </p>
-                </div>
-                <button type="button" data-lib-menu="${item.filePath || ''}" aria-label="More options" class="w-8 h-8 rounded-xl bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><i data-lucide="more-vertical" class="w-4 h-4"></i></button>
-              </div>
-              `;
-            }
-            return `
-              <div data-play-title="${item.title}" data-file-path="${item.filePath || ''}" data-file-uri="${item.fileUri || ''}" data-media-type="${item.type || 'video'}"
-                class="surface-card rounded-xl overflow-hidden cursor-pointer active:scale-[0.98] transition min-w-0">
-                <div class="relative library-thumb-frame ${item.type === 'audio' ? 'library-thumb-square' : item.type === 'video' ? 'library-thumb-wide' : ''} w-full bg-[#141923] flex items-center justify-center text-white overflow-hidden" style="${item.type === 'audio' ? audioBackground : 'background-color:' + (item.type === 'document' ? '#1A202C' : '#141923')}">
-                  ${item.type === 'audio' ? `<img data-library-thumbnail src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover bg-[#141923]">` : `<img src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover bg-[#141923]">`}
-                  ${libraryTypeBadge(item.type, false)}
-                  <span class="absolute z-10 bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-bold tabular-nums text-white">${item.duration}</span>
-                </div>
-                <div class="p-1.5 flex items-center gap-1 min-w-0">
-                  <div class="min-w-0 flex-1">
-                    <p class="text-[9px] font-bold text-app-text truncate">${item.title}</p>
-                    <p class="mt-0.5 flex items-center gap-1 text-[8px] text-app-secondary truncate tabular-nums">
-                      <span class="shrink-0">${item.type === 'audio' ? '🎵' : item.type === 'document' ? '📄' : '🎬'}</span>
-                      <span class="truncate">${item.duration || item.format || 'Media'} ${item.size ? ' | ' + item.size : ''}${item.resolution ? ' | ' + item.resolution : ''}</span>
-                    </p>
-                  </div>
-                  <button type="button" data-lib-menu="${item.filePath || ''}" aria-label="More options" class="w-5 h-5 rounded-md bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><i data-lucide="more-vertical" class="w-3 h-3 pointer-events-none"></i></button>
-                </div>
-              </div>
-            `;
-          }
-          return `
-            <div data-play-title="${item.title}" data-file-path="${item.filePath || ''}" data-file-uri="${item.fileUri || ''}" data-media-type="${item.type || 'video'}"
-              class="surface-card rounded-2xl p-3 flex items-center gap-3 cursor-pointer active:scale-[0.99] transition">
-              <div class="${item.type === 'audio' ? 'relative w-16 h-16 rounded-2xl' : 'relative library-thumb-frame library-thumb-wide w-20 aspect-video rounded-xl'} ${item.type === 'audio' ? '' : 'bg-[#141923]'} text-white flex items-center justify-center shrink-0 overflow-hidden" style="${item.type === 'audio' ? audioBackground : 'background-color:' + (item.type === 'document' ? '#1A202C' : '#141923')}">
-                ${item.type === 'audio' ? `<img data-library-thumbnail src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover bg-[#141923]">` : `<img src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="w-full h-full object-cover bg-[#141923]">`}
-                ${libraryTypeBadge(item.type, true)}
-              </div>
-              <div class="flex-1 min-w-0">
-                <p class="text-xs font-bold text-app-text truncate">${item.title}</p>
-                <p class="mt-1 flex items-center gap-1.5 text-[11px] text-app-secondary truncate tabular-nums">
-                  <span class="shrink-0">${item.type === 'audio' ? '🎵' : item.type === 'document' ? '📄' : '🎬'}</span>
-                  <span class="truncate">${item.duration || item.format || 'Media'} ${item.size ? ' | ' + item.size : ''}${item.resolution ? ' | ' + item.resolution : ''}</span>
-                </p>
-              </div>
-              <button type="button" data-lib-menu="${item.filePath || ''}" aria-label="More options" class="w-8 h-8 rounded-xl bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><i data-lucide="more-vertical" class="w-4 h-4"></i></button>
-            </div>
-          `;
-        };
-        // Keep only the first 30 cards in the DOM. Add the next 30 only when the
-        // user approaches the end of the visible batch; this avoids thousands of
-        // hidden nodes and repeated full-container scans during long scrolls.
-        const initialBatchSize = Math.min(30, orderedItems.length);
-        // Section headers ride along with the first item of their section,
-        // so the initial batch and every reveal batch emit each header
-        // exactly once, whenever that item is rendered.
-        const renderEntry = (item, index) => (sectionHeaderBefore.get(item) || '') + renderItem(item, index);
-        const templateStartedAt = performance.now();
-        const firstBatchHtml = orderedItems.slice(0, initialBatchSize).map((item, index) => renderEntry(item, index)).join('');
-        const templateMs = performance.now() - templateStartedAt;
-        const domStartedAt = performance.now();
-        container.innerHTML = firstBatchHtml;
-        libraryPendingItems = orderedItems;
-        libraryPendingOffset = initialBatchSize;
-        libraryPendingGeneration = generation;
-        libraryPendingRenderItem = renderEntry;
-        if (libraryPendingOffset < orderedItems.length) {
+        if (emptyBox) emptyBox.classList.remove('visible');
+        // Batched reveal (30 at a time) keeps the DOM small for ~500-item
+        // libraries; cards also carry content-visibility as a second guard.
+        const initialBatchSize = Math.min(30, entries.length);
+        container.innerHTML = entries.slice(0, initialBatchSize).join('');
+        libPendingEntries = entries;
+        libPendingOffset = initialBatchSize;
+        libPendingGeneration = generation;
+        if (libPendingOffset < entries.length) {
           const sentinel = document.createElement('div');
-          sentinel.dataset.libraryRevealSentinel = 'true';
+          sentinel.dataset.libRevealSentinel = 'true';
+          sentinel.className = 'lib-reveal-sentinel';
           sentinel.setAttribute('aria-hidden', 'true');
-          sentinel.style.cssText = 'height:1px;width:100%;grid-column:1/-1;pointer-events:none;';
           container.appendChild(sentinel);
         }
-        const initialDomMs = performance.now() - domStartedAt;
-        observeLibraryThumbnails(container);
-        // Only process icons inside Library; a document-wide icon scan made tab switches slower.
-        const iconsStartedAt = performance.now();
-        refreshIcons(container);
-        const iconMs = performance.now() - iconsStartedAt;
-        bindLibraryMenuButtons();
-        observeLibraryRevealSentinel(container, generation);
+        libObserveThumbRequests(container);
+        libObserveRevealSentinel(container, generation);
         window.__jetLibraryRenderPerf = {
           skipped: false, totalMs: Number((performance.now() - renderStartedAt).toFixed(2)),
-          filterMs: Number(filterMs.toFixed(2)), templateMs: Number(templateMs.toFixed(2)),
-          initialDomMs: Number(initialDomMs.toFixed(2)), iconMs: Number(iconMs.toFixed(2)),
           items: filtered.length, initialBatch: initialBatchSize, revealBatch: 30,
-          domCards: container.querySelectorAll('[data-play-title]').length,
-          visibleCards: container.querySelectorAll('[data-play-title]:not(.library-card-deferred)').length,
-          deferredCards: container.querySelectorAll('.library-card-deferred').length,
-          domNodes: container.childElementCount, view: state.libView
+          domCards: container.querySelectorAll('[data-lib-card],[data-lib-album]').length,
+          domNodes: container.childElementCount, view: tab
         };
         console.info('[JET-Library-Perf] render_sync', JSON.stringify(window.__jetLibraryRenderPerf));
       }
 
-      function bindLibraryMenuButtons() {
-        const container = $('library-items-container');
-        if (container.dataset.menuBound === 'true') return;
-        container.dataset.menuBound = 'true';
-        container.addEventListener('click', (e) => {
-          const menuButton = e.target.closest('[data-lib-menu]');
-          if (!menuButton || !container.contains(menuButton)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const filePath = menuButton.dataset.libMenu;
-          if (!filePath || !window.JetAndroid || !window.JetAndroid.showLibraryMenu) {
-            showToast('Library menu is unavailable for this file');
-            return;
-          }
-          const rect = menuButton.getBoundingClientRect();
-          window.JetAndroid.showLibraryMenu(filePath, Math.round(rect.right), Math.round(rect.bottom));
-        });
+      // ---------- Player modal ----------
+      function libCloseMediaModal() {
+        const modal = $('lib-media-modal');
+        if (modal) modal.classList.remove('open');
+        libModalItem = null;
+        libModalScrubbing = false;
       }
+      function libModalIsOpen() {
+        const modal = $('lib-media-modal');
+        return !!(modal && modal.classList.contains('open') && libModalItem);
+      }
+      function libOpenMediaModal(item) {
+        if (!item || !item.filePath) return;
+        libModalItem = item;
+        libModalScrubbing = false;
+        const type = item.type || 'video';
+        const art = libraryArtworkUrl(item);
+        const g = libGradientFor(item);
+        $('lib-modal-title').textContent = item.title || 'Preview';
+        let stage = '';
+        if (type === 'audio') {
+          stage = art
+            ? '<div class="lib-stage" data-art="real"><img src="' + libEsc(art) + '" alt=""></div>'
+            : '<div class="lib-stage" data-art="generated" style="background:linear-gradient(135deg,' + g[0] + ',' + g[1] + ')"><div class="lib-eq-bars" id="lib-eq-bars"><span class="lib-eq-bar"></span><span class="lib-eq-bar"></span><span class="lib-eq-bar"></span><span class="lib-eq-bar"></span><span class="lib-eq-bar"></span></div></div>';
+        } else if (type === 'video') {
+          stage = '<div class="lib-stage" data-art="' + (art ? 'real' : 'generated') + '"><img src="' + libEsc(art || libGradientArtUrl(item)) + '" alt="">'
+            + '<button type="button" class="lib-stage-play" id="lib-modal-stage-play" aria-label="Play video">' + LIB_PLAY_ICON_BIG + '</button></div>';
+        } else {
+          stage = '<div class="lib-stage" data-art="none"><span style="color:var(--lib-secondary)">' + LIB_DOC_ICON_BIG + '</span></div>';
+        }
+        let controls = '';
+        if (type === 'audio') {
+          const durSec = libItemDurationSec(item);
+          controls = '<div class="lib-controls"><button type="button" class="lib-play-btn" id="lib-modal-play">Pause</button>'
+            + '<input type="range" class="lib-scrubber" id="lib-modal-scrubber" min="0" max="' + Math.max(1, durSec) + '" value="0">'
+            + '<span class="lib-time" id="lib-modal-time">0:00 / ' + libFmtTime(durSec) + '</span></div>';
+        } else if (type === 'video') {
+          controls = '<div class="lib-controls"><button type="button" class="lib-play-btn" id="lib-modal-play">Play</button>'
+            + (libDurationText(item) ? '<span class="lib-time">' + libEsc(libDurationText(item)) + '</span>' : '') + '</div>';
+        }
+        const metaBits = [String(type).toUpperCase(), 'Album: ' + libFolderOf(item)];
+        if (item.size) metaBits.push(String(item.size));
+        if (type === 'video' && item.resolution) metaBits.push(String(item.resolution));
+        if (item.format) metaBits.push(String(item.format));
+        const actions = '<div class="lib-actions">'
+          + '<button type="button" class="lib-action-btn" data-lib-action="open">Open</button>'
+          + '<button type="button" class="lib-action-btn" data-lib-action="rename">Rename</button>'
+          + '<button type="button" class="lib-action-btn danger" data-lib-action="delete">Delete</button></div>';
+        $('lib-modal-body').innerHTML = stage + controls
+          + '<div class="lib-meta">' + libEsc(metaBits.join(' · ')) + '</div>' + actions;
+        $('lib-media-modal').classList.add('open');
+
+        const playBtn = $('lib-modal-play');
+        if (playBtn) {
+          playBtn.addEventListener('click', () => {
+            if (type === 'audio') {
+              if (hasAndroid() && window.JetAndroid && window.JetAndroid.musicPlayPause) window.JetAndroid.musicPlayPause();
+            } else if (type === 'video') {
+              const target = libModalItem;
+              libCloseMediaModal();
+              if (target) playFileWithMedia3(target.title, target.filePath, target.type, 'Library');
+            }
+          });
+        }
+        const stagePlay = $('lib-modal-stage-play');
+        if (stagePlay) {
+          stagePlay.addEventListener('click', () => {
+            const target = libModalItem;
+            libCloseMediaModal();
+            if (target) playFileWithMedia3(target.title, target.filePath, target.type, 'Library');
+          });
+        }
+        const scrubber = $('lib-modal-scrubber');
+        if (scrubber) {
+          scrubber.addEventListener('input', () => {
+            libModalScrubbing = true;
+            const time = $('lib-modal-time');
+            if (time) {
+              const durMs = mxDur > 0 ? mxDur : libItemDurationSec(item) * 1000;
+              time.textContent = libFmtTime(Number(scrubber.value)) + ' / ' + libFmtTime(durMs / 1000);
+            }
+          });
+          scrubber.addEventListener('change', () => {
+            if (hasAndroid() && window.JetAndroid && window.JetAndroid.musicSeekTo) {
+              window.JetAndroid.musicSeekTo(Math.round(Number(scrubber.value) * 1000));
+            }
+            libModalScrubbing = false;
+          });
+        }
+        $('lib-modal-body').querySelectorAll('[data-lib-action]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const action = btn.dataset.libAction;
+            const target = libModalItem;
+            libCloseMediaModal();
+            if (target) handleLibraryAction(action, target.filePath);
+          });
+        });
+
+        if (type === 'audio') {
+          // Start real native playback unless this exact track is already
+          // loaded in the music service (then just reflect its state).
+          const alreadyLoaded = typeof mxState === 'object' && mxState && (mxState.filePath || '') === item.filePath;
+          if (!alreadyLoaded && hasAndroid() && window.JetAndroid && window.JetAndroid.playAudio) {
+            window.JetAndroid.playAudio(item.filePath, item.title || 'JET Music', 'Library');
+          }
+          libModalSyncFromMx();
+        }
+      }
+      // Called from the existing native music callbacks (state + progress)
+      // and artwork delivery; keeps the modal in sync with real playback.
+      function libModalSyncFromMx() {
+        if (!libModalIsOpen()) return;
+        if ((libModalItem.type || '') !== 'audio') return;
+        if (typeof mxState !== 'object' || !mxState || (mxState.filePath || '') !== (libModalItem.filePath || '')) return;
+        const playBtn = $('lib-modal-play');
+        if (playBtn) playBtn.textContent = mxState.isPlaying ? 'Pause' : 'Play';
+        const eq = $('lib-eq-bars');
+        if (eq) eq.classList.toggle('playing', !!mxState.isPlaying);
+        if (!libModalScrubbing) {
+          const scrubber = $('lib-modal-scrubber');
+          const time = $('lib-modal-time');
+          const durMs = mxDur > 0 ? mxDur : libItemDurationSec(libModalItem) * 1000;
+          if (scrubber && durMs > 0) {
+            scrubber.max = Math.max(1, Math.floor(durMs / 1000));
+            scrubber.value = Math.min(Number(scrubber.max), Math.floor(mxPos / 1000));
+          }
+          if (time) time.textContent = libFmtTime(mxPos / 1000) + ' / ' + libFmtTime(durMs / 1000);
+        }
+      }
+      function libModalArtworkUpdated(filePath, url) {
+        if (!libModalItem || libModalItem.filePath !== filePath || !url) return;
+        libModalItem.thumbnailUrl = url;
+        if (!libModalIsOpen()) return;
+        const stage = $('lib-modal-body') && $('lib-modal-body').querySelector('.lib-stage');
+        if (!stage || stage.dataset.art === 'real') return;
+        const img = stage.querySelector('img');
+        if (img) img.src = url;
+        else {
+          stage.style.background = '';
+          stage.innerHTML = '<img src="' + libEsc(url) + '" alt="">';
+        }
+        stage.dataset.art = 'real';
+      }
+      function libHandleAndroidBack() {
+        if (libModalIsOpen()) { libCloseMediaModal(); return true; }
+        if (state.screen === 'library' && state.libAlbum) {
+          state.libAlbum = null;
+          renderLibrary();
+          return true;
+        }
+        return false;
+      }
+
+      // ---------- Library interaction wiring ----------
+      (function initLibraryUi() {
+        const container = $('library-items-container');
+        if (container) {
+          container.addEventListener('click', (e) => {
+            const albumCard = e.target.closest('[data-lib-album]');
+            if (albumCard && container.contains(albumCard)) {
+              state.libAlbum = albumCard.dataset.libAlbum;
+              renderLibrary();
+              const scroller = document.getElementById('scroll-container');
+              if (scroller) scroller.scrollTop = 0;
+              return;
+            }
+            const card = e.target.closest('[data-lib-card]');
+            if (card && container.contains(card)) {
+              const item = (state.library || []).find((entry) => entry.filePath === card.dataset.filePath)
+                || (Array.isArray(state.libraryScanBuffer) ? state.libraryScanBuffer.find((entry) => entry.filePath === card.dataset.filePath) : null);
+              if (item) libOpenMediaModal(item);
+            }
+          });
+        }
+        document.querySelectorAll('[data-lib-tab]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('[data-lib-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+            state.libTab = btn.dataset.libTab;
+            state.libAlbum = null;
+            renderLibrary();
+          });
+        });
+        const backBtn = $('lib-back-album-btn');
+        if (backBtn) backBtn.addEventListener('click', () => { state.libAlbum = null; renderLibrary(); });
+        const searchBtn = $('lib-search-btn');
+        const searchWrap = $('lib-search-wrap');
+        const searchInput = $('library-search');
+        const searchClear = $('lib-search-clear');
+        if (searchBtn && searchWrap && searchInput) {
+          searchBtn.addEventListener('click', () => {
+            const open = searchWrap.classList.toggle('open');
+            searchBtn.classList.toggle('active', open);
+            if (open) searchInput.focus();
+            else {
+              searchInput.value = '';
+              state.libSearch = '';
+              if (searchClear) searchClear.classList.remove('visible');
+              renderLibrary();
+            }
+          });
+          searchInput.addEventListener('input', (e) => {
+            state.libSearch = e.target.value;
+            if (searchClear) searchClear.classList.toggle('visible', state.libSearch.length > 0);
+            renderLibrary();
+          });
+          if (searchClear) {
+            searchClear.addEventListener('click', () => {
+              searchInput.value = '';
+              state.libSearch = '';
+              searchClear.classList.remove('visible');
+              searchInput.focus();
+              renderLibrary();
+            });
+          }
+        }
+        const scanBtn = $('refresh-library-btn');
+        if (scanBtn) {
+          scanBtn.addEventListener('click', () => {
+            const icon = $('lib-scan-icon');
+            if (icon) {
+              icon.classList.remove('lib-spin');
+              void icon.getBoundingClientRect();
+              icon.classList.add('lib-spin');
+            }
+            const label = $('library-item-count');
+            if (label) {
+              label.textContent = 'Scanning...';
+              setTimeout(() => { label.textContent = state.library.length + ' files'; }, 650);
+            }
+          });
+        }
+        const modal = $('lib-media-modal');
+        if (modal) {
+          $('lib-modal-close').addEventListener('click', libCloseMediaModal);
+          modal.addEventListener('click', (e) => { if (e.target === modal) libCloseMediaModal(); });
+        }
+      })();
 
       document.addEventListener('click', (event) => {
         if (event.target && event.target.closest('#library-permission-retry')) {
@@ -3155,38 +3555,6 @@
           window.JetAndroid.refreshLibrary();
           showToast('Loading Library…');
         }
-      });
-
-      document.querySelectorAll('.lib-filter-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          state.libFilter = btn.dataset.libFilter;
-          document.querySelectorAll('.lib-filter-btn').forEach((b) => {
-            const active = b.dataset.libFilter === state.libFilter;
-            b.className = active
-              ? 'lib-filter-btn px-3.5 py-2 rounded-full text-xs font-bold bg-app-primary text-white shadow-sm shrink-0 transition'
-              : 'lib-filter-btn surface-card px-3.5 py-2 rounded-full text-xs font-bold text-app-secondary shrink-0 transition';
-          });
-          renderLibrary();
-        });
-      });
-
-      $('library-search').addEventListener('input', (e) => {
-        state.libSearch = e.target.value;
-        renderLibrary();
-      });
-
-      $('lib-view-grid').addEventListener('click', () => {
-        state.libView = 'grid';
-        $('lib-view-grid').className = 'w-9 h-9 rounded-xl flex items-center justify-center bg-app-primary text-white shadow-sm transition';
-        $('lib-view-list').className = 'w-9 h-9 rounded-xl flex items-center justify-center text-app-secondary transition';
-        renderLibrary();
-      });
-
-      $('lib-view-list').addEventListener('click', () => {
-        state.libView = 'list';
-        $('lib-view-list').className = 'w-9 h-9 rounded-xl flex items-center justify-center bg-app-primary text-white shadow-sm transition';
-        $('lib-view-grid').className = 'w-9 h-9 rounded-xl flex items-center justify-center text-app-secondary transition';
-        renderLibrary();
       });
 
       // Play using AndroidX Media3 ExoPlayer
@@ -3450,14 +3818,14 @@
         if(s.systemVolumePercent!==undefined)mxSyncVolumeUi(s.systemVolumePercent,s.lastSystemVolumePercent);
         mxSetPlayIcons();
         if(trackChanged||idxChanged){if(mxCoverEls.length!==mxQueue.length)mxRenderCarousel();else mxLayoutCarousel();}
-        mxRenderHead();mxRenderList();if(!mxScrubbing)mxDrawWave(mxPos);}
+        mxRenderHead();mxRenderList();if(!mxScrubbing)mxDrawWave(mxPos);libModalSyncFromMx();}
       function mxOpenPlayer(title,source){if(source)mxOpenSource=String(source);$('mx-menu').classList.add('hidden');mxPlayer.classList.remove('hidden');mxMini.classList.add('hidden');mxRenderHead();mxRenderList();requestAnimationFrame(()=>{mxLayoutCarousel();mxDrawWave(mxScrubbing?mxScrubPos:mxPos);});}
       function mxMinimizePlayer(){mxPlayer.classList.add('hidden');$('mx-menu').classList.add('hidden');mxMini.classList.remove('hidden');window.JetAndroid?.musicMinimize?.();}
       window.onNativeVideoPlaybackStarted=function(){mxApplyState({isPlaying:false});};
       window.onNativeMusicStateChanged=mxApplyState;
       window.onNativeMusicVolumeChanged=mxSyncVolumeUi;
       window.onNativeMusicArtwork=uri=>mxSetArtwork(uri);
-      window.onNativeMusicProgress=(p,d)=>{mxLastProgressAt=performance.now();mxDur=Math.max(0,Number(d)||0);mxPos=Math.max(0,Number(p)||0);if(!mxScrubbing)mxUpdateSeekUi(mxPos);};
+      window.onNativeMusicProgress=(p,d)=>{mxLastProgressAt=performance.now();mxDur=Math.max(0,Number(d)||0);mxPos=Math.max(0,Number(p)||0);if(!mxScrubbing)mxUpdateSeekUi(mxPos);libModalSyncFromMx();};
       window.onNativeMusicQueueChanged=q=>{if(typeof q==='string'){try{q=JSON.parse(q);}catch(_){q=[];}}mxQueue=Array.isArray(q)?q:[];mxRenderCarousel();mxRenderHead();mxRenderList();};
       window.onNativeMusicError=m=>showToast(String(m||'Music playback error'));
       (function mxTick(){requestAnimationFrame(mxTick);if(mxPlayer.classList.contains('hidden')||mxScrubbing||!mxState.isPlaying||!mxLastProgressAt)return;if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;mxUpdateSeekUi(Math.min(mxDur||Infinity,mxPos+Math.min(1200,performance.now()-mxLastProgressAt)));})();
@@ -3497,6 +3865,7 @@
 
       // Android Hardware Back Handler
       window.handleAndroidBack = function () {
+        if (libHandleAndroidBack()) return true;
         if (!$('mx-menu').classList.contains('hidden')) { $('mx-menu').classList.add('hidden'); return true; }
         if (mxPlayer && !mxPlayer.classList.contains('hidden')) { mxPlayer.classList.add('hidden'); $('mx-menu').classList.add('hidden'); return true; }
         if (mxMini && !mxMini.classList.contains('hidden')) { mxMini.classList.add('hidden'); return true; }
