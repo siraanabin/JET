@@ -77,6 +77,17 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.view.WindowCompat
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.widget.ImageView
+import android.widget.OverScroller
+import android.widget.PopupMenu
+import android.widget.ProgressBar
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -135,6 +146,198 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+// ---- In-app browser panes (moved from the retired BrowserActivity) ----
+// The injected script is byte-for-byte the one the old browser activity
+// used: per-item download buttons on YouTube / YT Music, the floating
+// yellow watch-page pill, pivot-bar hiding and watch-header hiding. It
+// must never contain a '$' (Kotlin raw-string interpolation hazard).
+private const val INJECT_DOWNLOAD_BUTTONS_JS = """
+(function () {
+  try {
+    if (window.__jetDlInstalled) return;
+    window.__jetDlInstalled = true;
+    var ACCENT = '#2563EB';
+    function isMusic() { return location.hostname === 'music.youtube.com'; }
+    function videoIdFromHref(href) {
+      if (!href) return null;
+      var s = String(href);
+      var m = s.match(/[?&]v=([\w-]{6,})/) || s.match(/youtu\.be\/([\w-]{6,})/) || s.match(/\/shorts\/([\w-]{6,})/);
+      return m ? m[1] : null;
+    }
+    function watchUrlFrom(item) {
+      var anchors = item.querySelectorAll('a[href]');
+      for (var i = 0; i < anchors.length; i++) {
+        var id = videoIdFromHref(anchors[i].getAttribute('href'));
+        if (id) return (isMusic() ? 'https://music.youtube.com/watch?v=' : 'https://www.youtube.com/watch?v=') + id;
+      }
+      return null;
+    }
+    function wireDownload(el, url) {
+      function handler(ev) {
+        try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+        try { if (window.JetBrowserDl) window.JetBrowserDl.download(url); } catch (e) {}
+      }
+      el.addEventListener('click', handler, true);
+      el.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
+    }
+    function makeItemButton(url, compact) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'jet-dl-btn';
+      b.textContent = '↓';
+      b.setAttribute('aria-label', 'Download with JET');
+      if (compact) {
+        b.style.cssText = 'position:absolute;right:52px;top:50%;margin-top:-17px;z-index:999;width:34px;height:34px;border-radius:50%;border:none;background:' + ACCENT + ';color:#fff;font-size:17px;line-height:34px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:pointer;padding:0;';
+      } else {
+        b.style.cssText = 'position:absolute;right:8px;bottom:8px;z-index:999;width:38px;height:38px;border-radius:50%;border:none;background:' + ACCENT + ';color:#fff;font-size:20px;line-height:38px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:pointer;padding:0;';
+      }
+      wireDownload(b, url);
+      return b;
+    }
+    var ITEM_SELECTOR = [
+      'ytm-video-with-context-renderer',
+      'ytm-compact-video-renderer',
+      'ytm-rich-item-renderer',
+      'ytm-playlist-video-renderer',
+      'ytm-compact-playlist-renderer',
+      'ytm-radio-renderer',
+      'ytm-compact-radio-renderer',
+      'ytmusic-responsive-list-item-renderer',
+      'ytmusic-two-row-item-renderer'
+    ].join(',');
+    function decorateItems() {
+      var items = document.querySelectorAll(ITEM_SELECTOR);
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        try {
+          if (item.getAttribute('data-jet-dl') === '1') continue;
+          if (item.querySelector('.jet-dl-btn')) { item.setAttribute('data-jet-dl', '1'); continue; }
+          var url = watchUrlFrom(item);
+          if (!url) continue;
+          item.setAttribute('data-jet-dl', '1');
+          var cs = window.getComputedStyle(item);
+          if (cs && cs.position === 'static') item.style.position = 'relative';
+          var compact = item.tagName === 'YTMUSIC-RESPONSIVE-LIST-ITEM-RENDERER';
+          item.appendChild(makeItemButton(url, compact));
+        } catch (e) {}
+      }
+    }
+    var watchLastTop = 0;
+    function setWatchBtnShown(btn, shown) {
+      if (shown) {
+        btn.style.transform = 'translateY(0)';
+        btn.style.opacity = '1';
+        btn.style.pointerEvents = 'auto';
+      } else {
+        btn.style.transform = 'translateY(90px)';
+        btn.style.opacity = '0';
+        btn.style.pointerEvents = 'none';
+      }
+    }
+    function onWatchScroll() {
+      try {
+        var btn = document.getElementById('jet-watch-dl');
+        if (!btn) return;
+        var se = document.scrollingElement || document.documentElement;
+        var top = se ? (se.scrollTop || 0) : (window.pageYOffset || 0);
+        if (top < 120) { setWatchBtnShown(btn, true); watchLastTop = top; return; }
+        if (top - watchLastTop > 8) { setWatchBtnShown(btn, false); watchLastTop = top; }
+        else if (watchLastTop - top > 8) { setWatchBtnShown(btn, true); watchLastTop = top; }
+      } catch (e) {}
+    }
+    document.addEventListener('scroll', onWatchScroll, true);
+    function decorateWatch() {
+      try {
+        var legacy = document.querySelector('.jet-dl-watch');
+        if (legacy && legacy.parentNode) legacy.parentNode.removeChild(legacy);
+        var existing = document.getElementById('jet-watch-dl');
+        if (location.pathname.indexOf('/watch') !== 0) {
+          if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+          return;
+        }
+        if (existing) return;
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'jet-watch-dl';
+        btn.textContent = '↓ Download';
+        btn.setAttribute('aria-label', 'Download this video with JET');
+        btn.style.cssText = 'position:fixed;left:16px;right:16px;bottom:18px;z-index:9999;height:52px;border-radius:999px;border:none;background:#FFD60A;color:#111;font-weight:800;font-size:17px;text-align:center;cursor:pointer;padding:0;box-shadow:0 6px 18px rgba(0,0,0,.45);transition:transform .22s ease,opacity .22s ease;transform:translateY(0);opacity:1;';
+        btn.addEventListener('click', function (ev) {
+          try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+          try { if (window.JetBrowserDl) window.JetBrowserDl.download(location.href); } catch (e) {}
+        }, true);
+        btn.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
+        (document.body || document.documentElement).appendChild(btn);
+        try {
+          var se0 = document.scrollingElement || document.documentElement;
+          watchLastTop = se0 ? (se0.scrollTop || 0) : 0;
+        } catch (e) { watchLastTop = 0; }
+        setWatchBtnShown(btn, true);
+      } catch (e) {}
+    }
+    function hidePivotBar() {
+      try {
+        if (document.getElementById('jet-pivot-style')) return;
+        var st = document.createElement('style');
+        st.id = 'jet-pivot-style';
+        st.textContent = 'ytm-pivot-bar-renderer,ytmusic-pivot-bar-renderer{display:none !important} ytm-app,ytmusic-app,#page-manager{padding-bottom:0 !important}';
+        (document.head || document.documentElement).appendChild(st);
+      } catch (e) {}
+    }
+    function syncWatchHeader() {
+      try {
+        var onWatch = location.pathname.indexOf('/watch') === 0;
+        var existing = document.getElementById('jet-watch-header-style');
+        if (onWatch) {
+          if (existing) return;
+          var st = document.createElement('style');
+          st.id = 'jet-watch-header-style';
+          st.textContent = 'ytm-header,ytmusic-header-renderer,ytmusic-nav-bar,ytm-app-banner,[data-app-banner],.app-banner{display:none !important} ytm-app,ytmusic-app{padding-top:0 !important}';
+          (document.head || document.documentElement).appendChild(st);
+        } else if (existing && existing.parentNode) {
+          existing.parentNode.removeChild(existing);
+        }
+      } catch (e) {}
+    }
+    function decorate() { hidePivotBar(); syncWatchHeader(); decorateItems(); decorateWatch(); }
+    var pending = false;
+    function schedule() {
+      if (pending) return;
+      pending = true;
+      setTimeout(function () { pending = false; try { decorate(); } catch (e) {} }, 400);
+    }
+    var observer = new MutationObserver(schedule);
+    function start() {
+      try { decorate(); } catch (e) {}
+      try { if (document.body) observer.observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+    window.addEventListener('yt-navigate-finish', schedule);
+  } catch (e) {}
+})();
+"""
+
+private const val BROWSER_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+private const val BROWSER_YOUTUBE_URL = "https://www.youtube.com"
+private const val BROWSER_YT_MUSIC_URL = "https://music.youtube.com"
+
+private val BROWSER_MORE_SITES = listOf(
+    "Facebook" to "https://www.facebook.com",
+    "Instagram" to "https://www.instagram.com",
+    "TikTok" to "https://www.tiktok.com",
+    "X" to "https://x.com",
+    "Google" to "https://www.google.com"
+)
+
+private const val PAGER_TAB_SEARCH = 0
+private const val PAGER_TAB_YOUTUBE = 1
+private const val PAGER_TAB_YT_MUSIC = 2
+private const val PAGER_TAB_MORE = 3
 
 private data class RealDownloadSpec(
     val id: String, val url: String, val title: String, val isAudio: Boolean,
@@ -240,8 +443,43 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private var pendingSharedUrl: String? = null
-    private var pendingBrowserSearch: Boolean = false
-    private var pendingBrowserScreen: String? = null
+
+    // ---- SnapTube-style in-app pager + shared native chrome ----
+    // Layout (top to bottom): native tab bar / progress bar / pager /
+    // native bottom nav. Pane 0 of the pager is the main UI WebView;
+    // panes 1..3 are browser WebViews (YouTube, YT Music, More sites)
+    // created lazily. The old separate BrowserActivity is retired.
+    private lateinit var chromeRoot: LinearLayout
+    private lateinit var chromeTabBar: LinearLayout
+    private lateinit var chromeBottomNav: LinearLayout
+    private lateinit var pagerView: PanePagerView
+    private lateinit var browserProgressBar: ProgressBar
+    private val browserPanes = arrayOfNulls<WebView>(4)
+    private val browserPlaceholders = arrayOfNulls<View>(4)
+    private val chromeDividers = mutableListOf<View>()
+    private val pagerTabLabels = mutableListOf<TextView>()
+    private val pagerTabUnderlines = mutableListOf<View>()
+    private val bottomNavItemViews = mutableListOf<BottomNavItemViews>()
+    private var browserDarkTheme: Boolean = false
+    private var chromeBg: Int = Color.WHITE
+    private var chromeText: Int = Color.parseColor("#0F172A")
+    private var chromeMuted: Int = Color.GRAY
+    private var chromeAccent: Int = Color.parseColor("#2563EB")
+    private var chromeDividerColor: Int = Color.parseColor("#E2E8F0")
+    private var pagerPage: Int = 0
+    private var highlightedPagerTab: Int = 0
+    private var uiScreen: String = "home"
+    private var sitePaneEnabled: Boolean = false
+
+    private class BottomNavItemViews(
+        val screen: String,
+        val iconRes: Int,
+        val solidIconRes: Int,
+        val pillDrawable: GradientDrawable,
+        val icon: ImageView,
+        val label: TextView,
+        val baseTypeface: android.graphics.Typeface?
+    )
     private var lastDeliveredClipboardUrl: String? = null
     private var musicController: MediaController? = null
     private val videoPlaybackStartedReceiver = object : android.content.BroadcastReceiver() {
@@ -712,14 +950,82 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        webView = WebView(this).apply {
+        // ---- Shared native chrome + in-app pager ----
+        // The tab bar and bottom nav are native and shared by every
+        // pane, so dragging between Search / YouTube / YT Music feels
+        // like one app (SnapTube-style) instead of separate screens.
+        browserDarkTheme = isDarkTheme(initialThemeMode)
+        computeChromeColors(browserDarkTheme)
+
+        chromeRoot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
+            setBackgroundColor(chromeBg)
         }
-        rootContainer.addView(webView)
+        chromeTabBar = buildPagerTabBar()
+        chromeRoot.addView(chromeTabBar)
+        chromeRoot.addView(chromeDivider())
+
+        // Page-load progress for the browser panes, directly under the
+        // tab row (pane 0 loads a local asset and never shows it).
+        browserProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
+            runCatching { progressDrawable?.setTint(chromeAccent) }
+        }
+        chromeRoot.addView(browserProgressBar)
+
+        pagerView = PanePagerView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            setBackgroundColor(chromeBg)
+            maxPage = PAGER_TAB_YT_MUSIC
+            onPageScrolled = { position ->
+                val nearest = kotlin.math.floor(position + 0.5f).toInt()
+                    .coerceIn(PAGER_TAB_SEARCH, PAGER_TAB_MORE)
+                if (nearest != highlightedPagerTab) setActivePagerTab(nearest)
+            }
+            onPageSelected = { page -> onPagerPageSelected(page) }
+            onPaneNeeded = { index -> ensureBrowserPane(index) }
+        }
+        chromeRoot.addView(pagerView)
+
+        webView = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        pagerView.addView(webView)
+        // Placeholders keep the pager's geometry stable until a browser
+        // pane is created lazily on first need.
+        for (paneIndex in 1..3) {
+            val placeholder = View(this).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(chromeBg)
+            }
+            browserPlaceholders[paneIndex] = placeholder
+            pagerView.addView(placeholder)
+        }
+
+        chromeRoot.addView(chromeDivider())
+        chromeBottomNav = buildPagerBottomNav()
+        chromeRoot.addView(chromeBottomNav)
+        rootContainer.addView(chromeRoot)
         setContentView(rootContainer)
+        setActivePagerTab(PAGER_TAB_SEARCH)
+        updateBottomNavHighlight()
 
         val settings: WebSettings = webView.settings
         settings.javaScriptEnabled = true
@@ -756,14 +1062,6 @@ class MainActivity : AppCompatActivity() {
                     callJs("onNativeSharedUrl", JSONObject.quote(shared))
                     pendingSharedUrl = null
                 }
-                if (pendingBrowserSearch) {
-                    pendingBrowserSearch = false
-                    callJs("onNativeBrowserSearchRequested", "")
-                }
-                pendingBrowserScreen?.let { screen ->
-                    pendingBrowserScreen = null
-                    callJs("onNativeBrowserNavigate", JSONObject.quote(screen))
-                }
                 dispatchClipboardUrlToWebView()
                 pushScannedLibraryToWeb()
                 syncNetworkStateToJs()
@@ -796,6 +1094,18 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                // Back walks the in-app pager first: the active browser
+                // pane's own history, then back to pane 0, and only then
+                // the main UI's JS back flow (overlays, screens, exit).
+                val activePane = if (pagerPage in 1..3) browserPanes[pagerPage] else null
+                if (activePane != null && activePane.canGoBack()) {
+                    activePane.goBack()
+                    return
+                }
+                if (pagerPage != 0) {
+                    pagerView.goToPage(0, animate = true)
+                    return
+                }
                 webView.evaluateJavascript(
                     "(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })()"
                 ) { result ->
@@ -972,7 +1282,18 @@ class MainActivity : AppCompatActivity() {
     }
     private fun pushMusicQueueToWeb(){callJs("onNativeMusicQueueChanged",buildMusicQueueJson())}
     private fun applyMusicSleepTimer(minutes:Int){val i=Intent(this,PlayerPlaybackService::class.java).apply{action=PlayerPlaybackService.ACTION_SLEEP_TIMER;putExtra(PlayerPlaybackService.EXTRA_SLEEP_TIMER_MINUTES,minutes.coerceIn(0,240))};runCatching{ContextCompat.startForegroundService(this,i)}.onFailure{Log.w("JET-Music","Sleep timer update failed",it)}}
+    override fun onPause() {
+        for (pane in browserPanes) pane?.onPause()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        for (pane in browserPanes) {
+            pane?.let { wv ->
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.destroy()
+            }
+        }
         mediaRefreshHandler.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(videoPlaybackStartedReceiver) }
         if (musicVolumeReceiverRegistered) runCatching { unregisterReceiver(musicVolumeReceiver) }
@@ -1165,6 +1486,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        for (pane in browserPanes) pane?.onResume()
         // Re-apply the selected theme to Android's native status bar
         // (time, signal, Wi-Fi and battery) whenever the app returns.
         lifecycleScope.launch {
@@ -1190,6 +1512,7 @@ class MainActivity : AppCompatActivity() {
             val mode = preferencesManager.themeModeFlow.first()
             val dark = isDarkTheme(mode)
             applySystemBarTheme(mode)
+            applyChromeTheme(dark)
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.parseColor(windowBackgroundColor(mode))))
             if (::webView.isInitialized) {
                 syncDataStorePreferencesToWeb()
@@ -1214,27 +1537,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        // The in-app browser's SEARCH tab asks to land back on Home with
-        // the URL input focused and the SEARCH tab active.
-        if (intent?.getBooleanExtra(BrowserActivity.EXTRA_GO_HOME_SEARCH, false) == true) {
-            intent.removeExtra(BrowserActivity.EXTRA_GO_HOME_SEARCH)
-            if (::webView.isInitialized && webView.url != null) {
-                callJs("onNativeBrowserSearchRequested", "")
-            } else {
-                pendingBrowserSearch = true
-            }
-        }
-        // The in-app browser's bottom navigation hands off to a main
-        // screen (Home / Downloads / Library / Settings).
-        val browserScreen = intent?.getStringExtra(BrowserActivity.EXTRA_GO_SCREEN)?.trim()
-        if (!browserScreen.isNullOrEmpty()) {
-            intent.removeExtra(BrowserActivity.EXTRA_GO_SCREEN)
-            if (::webView.isInitialized && webView.url != null) {
-                callJs("onNativeBrowserNavigate", JSONObject.quote(browserScreen))
-            } else {
-                pendingBrowserScreen = browserScreen
-            }
-        }
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             if (!sharedText.isNullOrEmpty()) {
@@ -1316,6 +1618,461 @@ class MainActivity : AppCompatActivity() {
             if (::webView.isInitialized && !isFinishing && !isDestroyed) {
                 webView.evaluateJavascript(script, null)
             }
+        }
+    }
+
+    // ================= In-app pager + browser panes =================
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun computeChromeColors(dark: Boolean) {
+        if (dark) {
+            chromeBg = Color.parseColor("#0F172A")
+            chromeText = Color.parseColor("#F8FAFC")
+            chromeMuted = Color.parseColor("#94A3B8")
+            chromeAccent = Color.parseColor("#60A5FA")
+            chromeDividerColor = Color.parseColor("#1E293B")
+        } else {
+            chromeBg = Color.WHITE
+            chromeText = Color.parseColor("#0F172A")
+            chromeMuted = Color.parseColor("#64748B")
+            chromeAccent = Color.parseColor("#2563EB")
+            chromeDividerColor = Color.parseColor("#E2E8F0")
+        }
+    }
+
+    /** Re-apply the current light/dark palette to all native chrome. */
+    private fun applyChromeTheme(dark: Boolean) {
+        browserDarkTheme = dark
+        computeChromeColors(dark)
+        if (!::chromeRoot.isInitialized) return
+        chromeRoot.setBackgroundColor(chromeBg)
+        chromeTabBar.setBackgroundColor(chromeBg)
+        chromeBottomNav.setBackgroundColor(chromeBg)
+        if (::pagerView.isInitialized) pagerView.setBackgroundColor(chromeBg)
+        for (divider in chromeDividers) divider.setBackgroundColor(chromeDividerColor)
+        if (::browserProgressBar.isInitialized) {
+            runCatching { browserProgressBar.progressDrawable?.setTint(chromeAccent) }
+        }
+        for (i in 1..3) {
+            browserPlaceholders[i]?.setBackgroundColor(chromeBg)
+            browserPanes[i]?.let { wv ->
+                wv.setBackgroundColor(chromeBg)
+                applyBrowserTheme(wv)
+            }
+        }
+        setActivePagerTab(highlightedPagerTab)
+        updateBottomNavHighlight()
+    }
+
+    private fun chromeDivider(): View {
+        val divider = View(this).apply {
+            setBackgroundColor(chromeDividerColor)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        }
+        chromeDividers.add(divider)
+        return divider
+    }
+
+    /**
+     * The shared top tab row: four equal text tabs styled after the
+     * app's old Home tab bar (muted labels, active tab in accent with
+     * an underline). SEARCH is pane 0; MORE opens a site menu.
+     */
+    private fun buildPagerTabBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(chromeBg)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(42)
+            )
+        }
+        val labels = listOf("SEARCH", "YOUTUBE", "YT MUSIC", "MORE")
+        labels.forEachIndexed { index, label ->
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                isClickable = true
+                setOnClickListener { onPagerTabClicked(index, this) }
+            }
+            val text = TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                letterSpacing = 0.06f
+                setTextColor(chromeMuted)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+            }
+            val underline = View(this).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(3)
+                )
+            }
+            pagerTabLabels.add(text)
+            pagerTabUnderlines.add(underline)
+            cell.addView(text)
+            cell.addView(underline)
+            bar.addView(cell)
+        }
+        return bar
+    }
+
+    private fun setActivePagerTab(index: Int) {
+        highlightedPagerTab = index
+        pagerTabLabels.forEachIndexed { i, label ->
+            label.setTextColor(if (i == index) chromeAccent else chromeMuted)
+        }
+        pagerTabUnderlines.forEachIndexed { i, underline ->
+            underline.setBackgroundColor(if (i == index) chromeAccent else Color.TRANSPARENT)
+        }
+    }
+
+    private fun onPagerTabClicked(index: Int, anchor: View) {
+        when (index) {
+            PAGER_TAB_SEARCH -> {
+                pagerView.goToPage(0, animate = true)
+                callJs("onNativeBrowserSearchRequested", "")
+            }
+            PAGER_TAB_YOUTUBE -> {
+                ensureBrowserPane(PAGER_TAB_YOUTUBE)
+                pagerView.goToPage(PAGER_TAB_YOUTUBE, animate = true)
+            }
+            PAGER_TAB_YT_MUSIC -> {
+                ensureBrowserPane(PAGER_TAB_YT_MUSIC)
+                pagerView.goToPage(PAGER_TAB_YT_MUSIC, animate = true)
+            }
+            PAGER_TAB_MORE -> showBrowserMoreMenu(anchor)
+        }
+    }
+
+    private fun showBrowserMoreMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        BROWSER_MORE_SITES.forEachIndexed { i, site -> popup.menu.add(0, i, i, site.first) }
+        popup.setOnMenuItemClickListener { item ->
+            BROWSER_MORE_SITES.getOrNull(item.itemId)?.let { routeBrowserUrl(it.second) }
+            true
+        }
+        popup.show()
+    }
+
+    /**
+     * JET's bottom navigation, replicating the main UI's old in-page
+     * bar (60x32dp pill behind the icon, rgba(59,130,246,0.22) when
+     * active, solid icon + bold primary-colored label when active).
+     */
+    private fun buildPagerBottomNav(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(chromeBg)
+            setPadding(0, dp(6), 0, dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(66)
+            )
+        }
+        addBottomNavItem(bar, R.drawable.ic_nav_home, R.drawable.ic_nav_home_solid, "Home", "home")
+        addBottomNavItem(bar, R.drawable.ic_nav_download, 0, "Downloads", "downloads")
+        addBottomNavItem(bar, R.drawable.ic_nav_library, 0, "Library", "library")
+        addBottomNavItem(bar, R.drawable.ic_nav_settings, 0, "Settings", "settings")
+        return bar
+    }
+
+    private fun addBottomNavItem(
+        bar: LinearLayout,
+        iconRes: Int,
+        solidIconRes: Int,
+        label: String,
+        screen: String
+    ) {
+        val pillDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(16).toFloat()
+            setColor(Color.TRANSPARENT)
+        }
+        val cell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            isClickable = true
+            contentDescription = label
+            setOnClickListener { onBottomNavItemClicked(screen) }
+        }
+        val pill = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(60), dp(32))
+            background = pillDrawable
+        }
+        val icon = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+            setImageResource(iconRes)
+            setColorFilter(chromeMuted)
+        }
+        pill.addView(icon)
+        val text = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            textSize = 11f
+            setTextColor(chromeMuted)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+        cell.addView(pill)
+        cell.addView(text)
+        bar.addView(cell)
+        bottomNavItemViews.add(
+            BottomNavItemViews(screen, iconRes, solidIconRes, pillDrawable, icon, text, text.typeface)
+        )
+    }
+
+    /**
+     * Bottom-nav highlight: while the pager is away from pane 0, Home
+     * stays highlighted (as the retired browser's bar did); on pane 0
+     * the highlight follows the UI WebView's current screen.
+     */
+    private fun updateBottomNavHighlight() {
+        if (bottomNavItemViews.isEmpty()) return
+        val activeScreen = if (pagerPage != 0) "home" else uiScreen
+        for (item in bottomNavItemViews) {
+            val active = item.screen == activeScreen
+            val color = if (active) chromeText else chromeMuted
+            item.pillDrawable.setColor(
+                if (active) Color.argb(56, 59, 130, 246) else Color.TRANSPARENT
+            )
+            item.icon.setImageResource(
+                if (active && item.solidIconRes != 0) item.solidIconRes else item.iconRes
+            )
+            val size = dp(if (active) 22 else 20)
+            val lp = item.icon.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null && lp.width != size) {
+                lp.width = size
+                lp.height = size
+                item.icon.layoutParams = lp
+            }
+            item.icon.setColorFilter(color)
+            item.label.setTextColor(color)
+            item.label.setTypeface(
+                item.baseTypeface,
+                if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+            )
+        }
+    }
+
+    private fun onBottomNavItemClicked(screen: String) {
+        if (::pagerView.isInitialized && pagerPage != 0) {
+            pagerView.goToPage(0, animate = true)
+        }
+        // Reuses the established callback: the page switches its own
+        // screen (switchScreen) in response.
+        callJs("onNativeBrowserNavigate", JSONObject.quote(screen))
+    }
+
+    private fun onPagerPageSelected(page: Int) {
+        pagerPage = page
+        if (page != 0) ensureBrowserPane(page)
+        if (page == 0 && ::browserProgressBar.isInitialized) {
+            browserProgressBar.visibility = View.GONE
+        }
+        updateBottomNavHighlight()
+    }
+
+    /** JS interface exposed ONLY in the browser panes' WebViews. */
+    private inner class BrowserDownloadInterface {
+        @JavascriptInterface
+        fun download(url: String) {
+            val target = url.trim()
+            if (target.isEmpty()) return
+            runOnUiThread { deliverBrowserDownload(target) }
+        }
+    }
+
+    /**
+     * A download tap inside a browser pane lands exactly where a
+     * system share used to: pane 0 comes forward and the UI WebView
+     * receives onNativeSharedUrl (which opens the format sheet).
+     */
+    private fun deliverBrowserDownload(rawUrl: String) {
+        val target = rawUrl.trim()
+        if (target.isEmpty()) return
+        val extracted = extractFirstUrl(target) ?: target
+        if (::pagerView.isInitialized) pagerView.goToPage(0, animate = true)
+        if (::webView.isInitialized && webView.url != null) {
+            callJs("onNativeSharedUrl", JSONObject.quote(extracted))
+        } else {
+            pendingSharedUrl = extracted
+        }
+    }
+
+    /** Route an external "open in browser" request to the right pane. */
+    private fun routeBrowserUrl(url: String) {
+        val target = url.trim()
+        if (target.isEmpty()) return
+        val host = try {
+            Uri.parse(target).host?.lowercase(Locale.US).orEmpty()
+        } catch (e: Exception) {
+            ""
+        }
+        when {
+            host == "music.youtube.com" -> {
+                ensureBrowserPane(PAGER_TAB_YT_MUSIC)?.loadUrl(target)
+                pagerView.goToPage(PAGER_TAB_YT_MUSIC, animate = true)
+            }
+            host.endsWith("youtube.com") || host == "youtu.be" -> {
+                ensureBrowserPane(PAGER_TAB_YOUTUBE)?.loadUrl(target)
+                pagerView.goToPage(PAGER_TAB_YOUTUBE, animate = true)
+            }
+            else -> {
+                if (!sitePaneEnabled) {
+                    sitePaneEnabled = true
+                    pagerView.maxPage = PAGER_TAB_MORE
+                }
+                ensureBrowserPane(PAGER_TAB_MORE)?.loadUrl(target)
+                pagerView.goToPage(PAGER_TAB_MORE, animate = true)
+            }
+        }
+    }
+
+    /**
+     * Create a browser pane's WebView on first need and swap it in for
+     * its placeholder, keeping the pager's child order (and geometry)
+     * stable. YouTube / YT Music panes load their home page at
+     * creation; the More-sites pane waits for a routed URL.
+     */
+    private fun ensureBrowserPane(index: Int): WebView? {
+        if (index !in 1..3) return null
+        browserPanes[index]?.let { return it }
+        if (!::pagerView.isInitialized) return null
+        val wv = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(chromeBg)
+        }
+        configureBrowserPane(wv, index)
+        browserPanes[index] = wv
+        val placeholder = browserPlaceholders[index]
+        val at = if (placeholder != null) pagerView.indexOfChild(placeholder) else -1
+        if (at >= 0) {
+            pagerView.removeViewAt(at)
+            pagerView.addView(wv, at)
+        } else {
+            pagerView.addView(wv, index.coerceAtMost(pagerView.childCount))
+        }
+        browserPlaceholders[index] = null
+        when (index) {
+            PAGER_TAB_YOUTUBE -> wv.loadUrl(BROWSER_YOUTUBE_URL)
+            PAGER_TAB_YT_MUSIC -> wv.loadUrl(BROWSER_YT_MUSIC_URL)
+        }
+        return wv
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyBrowserTheme(wv: WebView) {
+        // Force the WebView's color scheme to follow the app theme so
+        // YouTube renders its own dark theme in dark mode (and other
+        // pages get algorithmic darkening); light mode disables it.
+        wv.settings.forceDark =
+            if (browserDarkTheme) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, browserDarkTheme)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+    private fun configureBrowserPane(wv: WebView, paneIndex: Int) {
+        val settings = wv.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        @Suppress("DEPRECATION")
+        settings.databaseEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportZoom(false)
+        settings.builtInZoomControls = false
+        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
+        settings.userAgentString = BROWSER_USER_AGENT
+        applyBrowserTheme(wv)
+
+        wv.addJavascriptInterface(BrowserDownloadInterface(), "JetBrowserDl")
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(wv, true)
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (pagerPage != paneIndex) return
+                browserProgressBar.progress = newProgress
+                browserProgressBar.visibility =
+                    if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+        }
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (pagerPage == paneIndex) {
+                    browserProgressBar.visibility = View.VISIBLE
+                    browserProgressBar.progress = 0
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (pagerPage == paneIndex) browserProgressBar.visibility = View.GONE
+                injectBrowserDownloadButtons(wv, url)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                // SPA navigations (YouTube) surface here rather than in
+                // onPageFinished; keep the injected buttons in step.
+                injectBrowserDownloadButtons(wv, url)
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString().orEmpty()
+                if (url.startsWith("http://", true) ||
+                    url.startsWith("https://", true) ||
+                    url.startsWith("about:", true)
+                ) {
+                    return false
+                }
+                // App deep links (intent://, vnd.youtube:, market:, ...):
+                // use the declared browser fallback when present, else
+                // try an external viewer; never show an error page.
+                if (url.startsWith("intent://", true)) {
+                    val fallback = Regex("browser_fallback_url=([^;]+)").find(url)
+                        ?.let { it.groupValues[1] }
+                    if (!fallback.isNullOrBlank()) {
+                        view?.loadUrl(Uri.decode(fallback))
+                        return true
+                    }
+                }
+                return try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    true
+                } catch (e: Exception) {
+                    true
+                }
+            }
+        }
+    }
+
+    /** Inject the per-item download buttons on YouTube pages only. */
+    private fun injectBrowserDownloadButtons(wv: WebView, url: String?) {
+        val host = try {
+            Uri.parse(url.orEmpty()).host?.lowercase(Locale.US).orEmpty()
+        } catch (e: Exception) {
+            ""
+        }
+        if (host == "music.youtube.com" || host.endsWith("youtube.com")) {
+            wv.evaluateJavascript(INJECT_DOWNLOAD_BUTTONS_JS, null)
         }
     }
 
@@ -2212,6 +2969,7 @@ class MainActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     AppCompatDelegate.setDefaultNightMode(appCompatNightMode(selectedMode))
                     applySystemBarTheme(selectedMode)
+                    applyChromeTheme(isDarkTheme(selectedMode))
                 }
             }
         }
@@ -4544,29 +5302,48 @@ class MainActivity : AppCompatActivity() {
         fun openInAppBrowser(url: String) {
             val target = url.trim()
             if (target.isEmpty()) return
-            runOnUiThread {
-                startActivity(Intent(this@MainActivity, BrowserActivity::class.java).apply {
-                    putExtra(BrowserActivity.EXTRA_URL, target)
-                })
-                // The browser tabs sit to the RIGHT of SEARCH in the tab
-                // order, so the browser slides in from the right like the
-                // next tab being swiped to (no hard cut).
-                @Suppress("DEPRECATION")
-                overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
-            }
+            runOnUiThread { routeBrowserUrl(target) }
         }
 
         @JavascriptInterface
         fun openInAppBrowserThemed(url: String, dark: Boolean) {
+            // The browser now lives inside this activity, so its theme
+            // comes from the app theme natively; the dark flag the page
+            // passes is kept only for bridge compatibility.
             val target = url.trim()
             if (target.isEmpty()) return
+            runOnUiThread { routeBrowserUrl(target) }
+        }
+
+        /**
+         * The UI WebView reports its current main screen on every
+         * switchScreen, so the native bottom nav can follow it while
+         * the pager sits on pane 0.
+         */
+        @JavascriptInterface
+        fun notifyScreenChanged(screen: String) {
+            val target = screen.trim().lowercase(Locale.US)
+            if (target !in setOf("home", "downloads", "library", "settings")) return
             runOnUiThread {
-                startActivity(Intent(this@MainActivity, BrowserActivity::class.java).apply {
-                    putExtra(BrowserActivity.EXTRA_URL, target)
-                    putExtra(BrowserActivity.EXTRA_DARK_THEME, dark)
-                })
-                @Suppress("DEPRECATION")
-                overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
+                if (uiScreen != target) {
+                    uiScreen = target
+                    updateBottomNavHighlight()
+                }
+            }
+        }
+
+        /**
+         * The UI WebView locks the pager whenever the user is not on
+         * the plain Home screen or an overlay (player, sheets, modals)
+         * is open, so horizontal drags never fight in-page gestures.
+         */
+        @JavascriptInterface
+        fun setPagerLocked(locked: Boolean) {
+            runOnUiThread {
+                if (::pagerView.isInitialized) {
+                    pagerView.locked = locked
+                    if (locked) pagerView.settleToNearestPage()
+                }
             }
         }
 
@@ -5196,5 +5973,248 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
             }
         }
+    }
+}
+
+/**
+ * Horizontal pane pager: children are laid out side by side, each one
+ * full-width, and the user drags between them with a finger — the
+ * panes follow the finger and snap to the nearest pane on release
+ * (SnapTube-style tab swapping).
+ *
+ * Gesture discipline: a touch is intercepted only once the gesture is
+ * clearly horizontal (|dx| > touchSlop and |dx| > 1.2 * |dy|). A
+ * vertical-dominant gesture is never intercepted, so scrolling inside
+ * the WebView panes is completely unaffected. While [locked] is set
+ * (the UI WebView locks the pager off the plain Home screen and while
+ * overlays are open), nothing is intercepted at all.
+ */
+private class PanePagerView(context: Context) : ViewGroup(context) {
+
+    /** Highest reachable page index (inclusive); pages are 0..maxPage. */
+    var maxPage: Int = 0
+        set(value) {
+            field = value.coerceAtLeast(0)
+            if (width > 0 && scrollX > field * width) scrollTo(field * width, 0)
+            if (currentPage > field) goToPage(field, animate = false)
+        }
+
+    var locked: Boolean = false
+
+    /** Continuous position (in pages) while dragging or settling. */
+    var onPageScrolled: ((Float) -> Unit)? = null
+
+    /** Fired once when a new page has settled. */
+    var onPageSelected: ((Int) -> Unit)? = null
+
+    /** Fired when a drag first reveals part of another pane. */
+    var onPaneNeeded: ((Int) -> Unit)? = null
+
+    var currentPage: Int = 0
+        private set
+
+    private val scroller = OverScroller(context)
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var velocityTracker: VelocityTracker? = null
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var dragging = false
+    private var dragStartPage = 0
+
+    private fun maxScrollX(): Int = maxPage * width
+    private fun clampScrollX(x: Int): Int = x.coerceIn(0, maxScrollX())
+    private fun nearestPage(): Int =
+        if (width <= 0) currentPage else ((scrollX + width / 2) / width).coerceIn(0, maxPage)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        val childWidth = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
+        val childHeight = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
+        for (i in 0 until childCount) {
+            getChildAt(i).measure(childWidth, childHeight)
+        }
+        setMeasuredDimension(w, h)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val w = r - l
+        val h = b - t
+        for (i in 0 until childCount) {
+            getChildAt(i).layout(i * w, 0, i * w + w, h)
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && oldw > 0 && w != oldw) {
+            scroller.abortAnimation()
+            scrollTo(currentPage * w, 0)
+            reportScrolled()
+        }
+    }
+
+    private fun reportScrolled() {
+        if (width <= 0) return
+        val position = scrollX.toFloat() / width.toFloat()
+        onPageScrolled?.invoke(position)
+        val floorPage = kotlin.math.floor(position).toInt().coerceIn(0, maxPage)
+        val ceilPage = kotlin.math.ceil(position).toInt().coerceIn(0, maxPage)
+        if (floorPage != currentPage) onPaneNeeded?.invoke(floorPage)
+        if (ceilPage != currentPage && ceilPage != floorPage) onPaneNeeded?.invoke(ceilPage)
+    }
+
+    private fun reportSelectedIfChanged() {
+        val page = nearestPage()
+        if (page != currentPage) {
+            currentPage = page
+            onPageSelected?.invoke(page)
+        }
+    }
+
+    fun goToPage(page: Int, animate: Boolean) {
+        val target = page.coerceIn(0, maxPage)
+        if (width <= 0) {
+            if (target != currentPage) {
+                currentPage = target
+                onPageSelected?.invoke(target)
+            }
+            return
+        }
+        val targetX = target * width
+        if (!animate) {
+            scroller.abortAnimation()
+            scrollTo(targetX, 0)
+            reportScrolled()
+            reportSelectedIfChanged()
+            return
+        }
+        if (scrollX == targetX) {
+            reportSelectedIfChanged()
+            return
+        }
+        val distance = kotlin.math.abs(targetX - scrollX)
+        val duration = (240f * distance / width).toInt().coerceIn(100, 360)
+        scroller.startScroll(scrollX, 0, targetX - scrollX, 0, duration)
+        postInvalidateOnAnimation()
+    }
+
+    /** Settle an interrupted drag (e.g. the pager just got locked). */
+    fun settleToNearestPage() {
+        if (width <= 0) return
+        if (!scroller.isFinished) return
+        goToPage(nearestPage(), animate = true)
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            scrollTo(clampScrollX(scroller.currX), 0)
+            reportScrolled()
+            postInvalidateOnAnimation()
+        } else if (!dragging) {
+            reportSelectedIfChanged()
+        }
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (locked) {
+            dragging = false
+            return false
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                lastX = ev.x
+                dragStartPage = nearestPage()
+                if (!scroller.isFinished) {
+                    // Grabbing the pager mid-settle: take the gesture
+                    // over so the drag continues from here.
+                    scroller.abortAnimation()
+                    dragging = true
+                    obtainVelocityTracker(ev)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragging) return true
+                val dx = ev.x - downX
+                val dy = ev.y - downY
+                if (kotlin.math.abs(dx) > touchSlop &&
+                    kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)
+                ) {
+                    dragging = true
+                    lastX = ev.x
+                    dragStartPage = nearestPage()
+                    obtainVelocityTracker(ev)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                dragging = false
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (locked) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                lastX = ev.x
+                dragStartPage = nearestPage()
+                if (!scroller.isFinished) scroller.abortAnimation()
+                dragging = true
+                obtainVelocityTracker(ev)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!dragging) return true
+                velocityTracker?.addMovement(ev)
+                if (ev.pointerCount == 1) {
+                    val delta = (lastX - ev.x).toInt()
+                    lastX = ev.x
+                    if (delta != 0) {
+                        scrollTo(clampScrollX(scrollX + delta), 0)
+                        reportScrolled()
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                velocityTracker?.addMovement(ev)
+                velocityTracker?.computeCurrentVelocity(1000)
+                val velocityX = velocityTracker?.xVelocity ?: 0f
+                recycleVelocityTracker()
+                dragging = false
+                val w = if (width > 0) width else 1
+                val offset = scrollX - dragStartPage * w
+                var target = dragStartPage
+                when {
+                    velocityX < -500f -> target = dragStartPage + 1
+                    velocityX > 500f -> target = dragStartPage - 1
+                    offset > w * 0.25f -> target = dragStartPage + 1
+                    offset < -w * 0.25f -> target = dragStartPage - 1
+                }
+                goToPage(target.coerceIn(0, maxPage), animate = true)
+                return true
+            }
+        }
+        return true
+    }
+
+    private fun obtainVelocityTracker(ev: MotionEvent) {
+        recycleVelocityTracker()
+        velocityTracker = VelocityTracker.obtain()
+        velocityTracker?.addMovement(ev)
+    }
+
+    private fun recycleVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 }

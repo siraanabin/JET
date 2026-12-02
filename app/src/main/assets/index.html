@@ -100,54 +100,6 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
-    /* ================= Home quick-site tab bar =================
-       Same text-tab language as the Library tabs (muted labels, accent
-       underline on the active tab), pinned to the very top of Home and
-       sticky: it stays fixed at the top while Home content scrolls
-       under it, flush against the top edge with no gap above it.
-       Two offsets make that work: (1) #screen-home pulls itself up
-       over the scroll container's 16px top padding, so the bar's
-       natural position is the very top; (2) the bar's sticky top is
-       -16px, because a sticky element may not rise above the scroll
-       container's content-box top (16px below the viewport top here)
-       — top:0 would clamp the bar to y=16 and leave a blank band
-       above the labels, while -16px cancels the clamp so the bar
-       hugs the top edge both at rest and while stuck. */
-    #screen-home { margin-top: -16px; }
-    .home-tabbar {
-      position: sticky; top: -16px; z-index: 30;
-      margin: 0 -16px; padding: 4px 12px 0;
-      background-color: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
-    }
-    /* Cover the scroll container's top-padding strip above the stuck
-       bar so scrolled Home content never peeks through over it
-       (same trick as .lib-header::before). */
-    .home-tabbar::before {
-      content: "";
-      position: absolute;
-      left: 0;
-      right: 0;
-      top: -17px;
-      height: 17px;
-      background-color: var(--bg-surface);
-    }
-    .home-tabs { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
-    .home-tab {
-      position: relative; height: 38px; width: 100%; border: none; background: transparent;
-      font-size: 11.5px; font-weight: 800; letter-spacing: 0.6px; color: var(--text-muted);
-      cursor: pointer; display: flex; align-items: center; justify-content: center;
-      transition: color 0.18s ease; font-family: inherit;
-    }
-    .home-tab:first-child { justify-content: flex-start; }
-    .home-tab-wrap { position: relative; }
-    .home-tab-wrap .home-tab { justify-content: flex-end; }
-    .home-tab.active { color: var(--accent-primary); }
-    .home-tab.active::after {
-      content: ""; position: absolute; bottom: 0; left: 16%; right: 16%;
-      height: 2.5px; border-radius: 99px 99px 0 0; background-color: var(--accent-primary);
-    }
-    .home-tab:first-child.active::after { left: 0; right: 48%; }
-    .home-tab-wrap .home-tab.active::after { left: 44%; right: 0; }
     /* ================= Library (prototype rebuild) =================
        Design follows the user's media-gallery prototype: sticky header,
        ALL | VIDEO | AUDIO | ALBUM underline tabs, tight 3-column square
@@ -410,20 +362,6 @@
     .toggle-track { transition: background-color 200ms ease, border-color 200ms ease; }
     .toggle-thumb { transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1); }
     nav[aria-label="Main navigation"] { padding: 6px 0 !important; }
-    .nav-btn { position: relative; min-height: 54px; background: transparent; -webkit-tap-highlight-color: transparent; }
-    .nav-btn:active .nav-pill { transform: scale(0.92); transition: transform 0.18s ease; }
-    .nav-btn .nav-pill { width: 60px; height: 32px; border-radius: 9999px; display: flex; align-items: center; justify-content: center; position: relative; transition: transform 0.12s ease; }
-    .nav-btn .icon-solid { display: none; }
-    .nav-btn .icon-outline { display: block; width: 20px; height: 20px; }
-    .nav-btn .nav-label { font-weight: 500; font-size: 11px; }
-    .nav-btn.active-nav .nav-pill,
-    .nav-btn[aria-current="page"] .nav-pill { background-color: rgba(59, 130, 246, 0.22); }
-    .nav-btn.active-nav .icon-outline,
-    .nav-btn[aria-current="page"] .icon-outline { display: none; }
-    .nav-btn.active-nav .icon-solid,
-    .nav-btn[aria-current="page"] .icon-solid { display: block; width: 22px; height: 22px; transform: scale(1.06); }
-    .nav-btn.active-nav .nav-label,
-    .nav-btn[aria-current="page"] .nav-label { font-weight: 700; }
     .feedback-field{width:100%;border:1px solid var(--border-subtle);background:var(--bg-elevated);color:var(--text-primary);border-radius:16px;padding:13px 14px;outline:none;font:inherit;font-size:13px}
     .feedback-field:focus{border-color:var(--accent-primary)}.feedback-send:disabled{opacity:.42}
     .feedback-media-tile{border:1px dashed var(--border-subtle);border-radius:14px;min-height:78px;background:var(--bg-elevated)}
@@ -600,40 +538,6 @@
 
       <!-- ==================== 1. HOME SCREEN ==================== -->
       <section id="screen-home" class="screen-fade space-y-5">
-        <!-- Quick Site Tabs (Library-style tab bar) -->
-        <div class="home-tabbar">
-          <nav class="home-tabs" id="home-shortcuts" aria-label="Quick site shortcuts">
-            <button type="button" class="home-tab active" data-home-tab id="shortcut-search">SEARCH</button>
-            <button type="button" class="home-tab" data-home-tab data-site-url="https://www.youtube.com">YOUTUBE</button>
-            <button type="button" class="home-tab" data-home-tab data-site-url="https://music.youtube.com">YT MUSIC</button>
-            <div class="home-tab-wrap">
-              <button type="button" class="home-tab" data-home-tab id="shortcut-more-btn" aria-haspopup="true">MORE</button>
-              <div id="shortcut-more-menu" class="hidden absolute right-0 top-[calc(100%+6px)] z-40 w-48 surface-card rounded-2xl border border-app-border shadow-2xl p-1.5" role="menu">
-              <button type="button" data-site-url="https://www.facebook.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
-                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
-                Facebook
-              </button>
-              <button type="button" data-site-url="https://www.instagram.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
-                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
-                Instagram
-              </button>
-              <button type="button" data-site-url="https://www.tiktok.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
-                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
-                TikTok
-              </button>
-              <button type="button" data-site-url="https://x.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
-                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
-                X
-              </button>
-              <button type="button" data-site-url="https://www.google.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
-                <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
-                Google
-              </button>
-            </div>
-            </div>
-          </nav>
-        </div>
-
         <header class="flex items-center justify-between pt-1">
           <div class="flex items-center gap-3">
             <img src="./images/jet-logo.svg" alt="JET" class="w-10 h-10 rounded-xl object-cover shadow-lg" />
@@ -1048,34 +952,6 @@
       </section>
     </main>
 
-    <!-- Bottom Navigation Bar -->
-    <nav aria-label="Main navigation" class="relative z-30 pointer-events-auto bg-app-nav backdrop-blur-md border-t border-app-border px-2 py-0 grid grid-cols-4 shrink-0">
-  <button type="button" data-nav-target="home" class="nav-btn active-nav flex flex-col items-center justify-center gap-1 rounded-2xl text-app-primary" aria-current="page">
-    <div class="nav-pill">
-      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-outline pointer-events-none" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" class="icon-solid pointer-events-none" aria-hidden="true"><path d="M13.29 2.47a2 2 0 0 0-2.58 0l-7 6A2 2 0 0 0 3 10v9a2 2 0 0 0 2 2h4a1 1 0 0 0 1-1v-6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v6a1 1 0 0 0 1 1h4a2 2 0 0 0 2-2v-9a2 2 0 0 0-.71-1.53l-7-6Z"/></svg>
-    </div><span class="nav-label pointer-events-none">Home</span>
-  </button>
-  <button type="button" data-nav-target="downloads" class="nav-btn flex flex-col items-center justify-center gap-1 rounded-2xl text-app-secondary">
-    <div class="nav-pill">
-      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-outline pointer-events-none" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" class="icon-solid pointer-events-none" aria-hidden="true"><path d="M13 3a1 1 0 1 0-2 0v8.59l-2.3-2.3a1 1 0 1 0-1.4 1.42l4 4a1 1 0 0 0 1.4 0l4-4a1 1 0 0 0-1.4-1.42L13 11.59V3Z"/><path d="M3 15a1 1 0 0 1 1 1v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2a1 1 0 1 1 2 0v2a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-2a1 1 0 0 1 1-1Z"/></svg>
-      <span id="nav-dl-badge" class="hidden absolute -top-1 -right-1 z-20 min-w-[16px] h-4 px-1 rounded-full bg-app-primary text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">0</span>
-    </div><span class="nav-label pointer-events-none">Downloads</span>
-  </button>
-  <button type="button" data-nav-target="library" class="nav-btn flex flex-col items-center justify-center gap-1 rounded-2xl text-app-secondary">
-    <div class="nav-pill">
-      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-outline pointer-events-none" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
-      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" class="icon-solid pointer-events-none" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5Z"/></svg>
-    </div><span class="nav-label pointer-events-none">Library</span>
-  </button>
-  <button type="button" data-nav-target="settings" class="nav-btn flex flex-col items-center justify-center gap-1 rounded-2xl text-app-secondary">
-    <div class="nav-pill">
-      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-outline pointer-events-none" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" class="icon-solid pointer-events-none" aria-hidden="true"><path fill-rule="evenodd" d="M11.078 2.25c-.917 0-1.699.663-1.85 1.567L9.05 4.889c-.02.12-.115.26-.297.348a7.49 7.49 0 0 0-.986.57c-.166.115-.334.126-.45.083L6.3 5.508a1.925 1.925 0 0 0-2.207.76l-1.018 1.763a1.925 1.925 0 0 0 .385 2.302l1.016.92c.11.1.18.232.18.385a7.51 7.51 0 0 0 0 1.155c0 .153-.07.285-.18.384l-1.016.92a1.925 1.925 0 0 0-.385 2.303l1.018 1.763a1.925 1.925 0 0 0 2.207.759l1.018-.38c.115-.043.283-.031.45.082.32.215.65.399.986.57.182.088.277.228.297.35l.178 1.071c.151.904.933 1.567 1.85 1.567h2.036c.917 0 1.699-.663 1.85-1.567l.178-1.072c.02-.12.114-.26.297-.349.336-.17.666-.354.986-.57.167-.114.335-.125.45-.082l1.018.38a1.925 1.925 0 0 0 2.207-.76l1.018-1.763a1.925 1.925 0 0 0-.385-2.302l-1.016-.92c-.11-.1-.18-.232-.18-.385a7.51 7.51 0 0 0 0-1.155c0-.153.07-.285.18-.384l1.016-.92a1.925 1.925 0 0 0 .385-2.303l-1.018-1.763a1.925 1.925 0 0 0-2.207-.759l-1.018.38c-.115.043-.283-.031-.45-.082a7.49 7.49 0 0 0-.986-.57c-.182-.088-.277-.228-.297-.35l-.178-1.071a1.875 1.875 0 0 0-1.85-1.567h-2.036Zm.922 5.25a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z" clip-rule="evenodd"/></svg>
-    </div><span class="nav-label pointer-events-none">Settings</span>
-  </button>
-</nav>
 
     <!-- ==================== OVERLAYS & MODALS ==================== -->
 
@@ -1499,6 +1375,51 @@
           }
         }, 10000);
       }
+      // ---------- Native pager lock ----------
+      // The browser panes sit next to this WebView in a native
+      // horizontal pager. The pager may only answer drags on the
+      // plain Home screen: any other screen, or any open overlay
+      // (format sheet, theme sheet, library modal, music player,
+      // update prompt...), locks it. A MutationObserver on the
+      // overlays' class attributes catches every open/close path,
+      // including ones reached only via the back handler.
+      let pagerLockState = null;
+      function jetAnyOverlayOpen() {
+        const hiddenToggleIds = [
+          'format-modal', 'theme-modal', 'oss-modal', 'app-update-modal',
+          'feedback-screen', 'about-modal', 'library-rename-modal',
+          'library-delete-modal', 'mx-player', 'mx-menu'
+        ];
+        for (const id of hiddenToggleIds) {
+          const el = document.getElementById(id);
+          if (el && !el.classList.contains('hidden')) return true;
+        }
+        const libModal = document.getElementById('lib-media-modal');
+        if (libModal && libModal.classList.contains('open')) return true;
+        return false;
+      }
+      function syncPagerLock() {
+        const locked = state.screen !== 'home' || jetAnyOverlayOpen();
+        if (locked === pagerLockState) return;
+        pagerLockState = locked;
+        try {
+          if (window.JetAndroid && typeof window.JetAndroid.setPagerLocked === 'function') {
+            window.JetAndroid.setPagerLocked(locked);
+          }
+        } catch (_) {}
+      }
+      try {
+        const pagerLockObserver = new MutationObserver(() => syncPagerLock());
+        ['format-modal', 'theme-modal', 'oss-modal', 'app-update-modal',
+          'feedback-screen', 'about-modal', 'library-rename-modal',
+          'library-delete-modal', 'lib-media-modal', 'mx-player', 'mx-menu'
+        ].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) pagerLockObserver.observe(el, { attributes: true, attributeFilter: ['class'] });
+        });
+      } catch (_) {}
+      syncPagerLock();
+
       // Navigation
       function switchScreen(target) {
         const navigationStartedAt = performance.now();
@@ -1515,20 +1436,16 @@
           });
 
           const screenToggleMs = performance.now() - screenToggleStartedAt;
-          // Safely update Nav Buttons
+          // The bottom navigation is native now (shared with the
+          // browser panes): report the new screen so its highlight
+          // can follow, and re-evaluate the pager lock for it.
           const navButtonsStartedAt = performance.now();
-          document.querySelectorAll('.nav-btn').forEach((btn) => {
-            const active = btn.dataset.navTarget === target;
-            if (active) {
-              btn.classList.add('active-nav', 'text-app-primary');
-              btn.classList.remove('text-app-secondary');
-              btn.setAttribute('aria-current', 'page');
-            } else {
-              btn.classList.remove('active-nav', 'text-app-primary');
-              btn.classList.add('text-app-secondary');
-              btn.removeAttribute('aria-current');
+          try {
+            if (window.JetAndroid && typeof window.JetAndroid.notifyScreenChanged === 'function') {
+              window.JetAndroid.notifyScreenChanged(target);
             }
-          });
+          } catch (_) {}
+          syncPagerLock();
 
           const navButtonsMs = performance.now() - navButtonsStartedAt;
           let libraryRenderMs = 0;
@@ -2133,119 +2050,15 @@
         $('clipboard-chip').classList.add('hidden');
       });
 
-      // Home quick site shortcuts. Search focuses the existing URL input;
-      // site buttons open the in-app browser when the native bridge offers
-      // it (openInAppBrowser) and otherwise feed the site URL through the
-      // exact input flow the app already uses for pasted/shared links
-      // (set value + handleUrlInputChanged, which updates the paste button
-      // and schedules the media-info prefetch).
-      function closeShortcutMoreMenu() {
-        const menu = $('shortcut-more-menu');
-        if (menu) menu.classList.add('hidden');
-      }
+      // The quick-site tabs (Search / YouTube / YT Music / More) are
+      // a native tab bar now, shared with the browser panes of the
+      // in-app pager. The native SEARCH tab lands here through
+      // onNativeBrowserSearchRequested, which only needs this input
+      // focus helper.
       function focusUrlInput() {
         const shell = $('url-input-shell');
         if (shell) shell.scrollIntoView({ behavior: 'smooth', block: 'center' });
         setTimeout(() => { try { urlInput.focus(); } catch (_) {} }, 250);
-      }
-      function openSiteShortcut(url) {
-        if (!url) return;
-        closeShortcutMoreMenu();
-        urlInput.value = url;
-        handleUrlInputChanged();
-        focusUrlInput();
-      }
-      function openSiteInBrowser(url) {
-        if (!url) return;
-        closeShortcutMoreMenu();
-        if (window.JetAndroid && typeof window.JetAndroid.openInAppBrowserThemed === 'function') {
-          // Pass the app's current light/dark state so the browser chrome
-          // and the web page itself follow the app theme.
-          window.JetAndroid.openInAppBrowserThemed(url, document.documentElement.classList.contains('dark'));
-        } else if (window.JetAndroid && typeof window.JetAndroid.openInAppBrowser === 'function') {
-          window.JetAndroid.openInAppBrowser(url);
-        } else {
-          openSiteShortcut(url);
-        }
-      }
-      // Home tabs: one shared activation path for taps and swipes. It moves
-      // the accent underline to the tab and fires the tab's normal action —
-      // Search focuses the URL input, site tabs open the in-app browser,
-      // More opens its menu.
-      const homeTabs = Array.from(document.querySelectorAll('[data-home-tab]'));
-      function activateHomeTab(tab, openMore) {
-        if (!tab) return;
-        homeTabs.forEach((t) => t.classList.toggle('active', t === tab));
-        if (tab.id === 'shortcut-search') {
-          closeShortcutMoreMenu();
-          focusUrlInput();
-        } else if (tab.id === 'shortcut-more-btn') {
-          const menu = $('shortcut-more-menu');
-          if (menu) {
-            if (openMore) menu.classList.remove('hidden');
-            else menu.classList.toggle('hidden');
-          }
-        } else if (tab.dataset && tab.dataset.siteUrl) {
-          openSiteInBrowser(tab.dataset.siteUrl);
-        }
-      }
-      homeTabs.forEach((tab) => {
-        tab.addEventListener('click', (e) => {
-          if (tab.id === 'shortcut-more-btn') e.stopPropagation();
-          activateHomeTab(tab, false);
-        });
-      });
-      // More-menu site entries (not tabs) open the browser directly.
-      document.querySelectorAll('[data-site-url]').forEach((btn) => {
-        if (btn.hasAttribute('data-home-tab')) return;
-        btn.addEventListener('click', () => openSiteInBrowser(btn.dataset.siteUrl));
-      });
-      const shortcutMoreMenu = $('shortcut-more-menu');
-      if (shortcutMoreMenu) {
-        document.addEventListener('click', (e) => {
-          if (!shortcutMoreMenu.classList.contains('hidden')
-            && !e.target.closest('#shortcut-more-menu')
-            && !e.target.closest('#shortcut-more-btn')) {
-            shortcutMoreMenu.classList.add('hidden');
-          }
-        });
-      }
-      // Swipe left/right on Home steps through the tabs in order (Search →
-      // YouTube → YT Music → More, no wrap-around) and activates the tab it
-      // lands on. Only clearly horizontal gestures count, so normal vertical
-      // scrolling is never hijacked; swipes starting inside the More menu,
-      // in a form field, or in a horizontally scrollable strip are ignored.
-      const homeScreenEl = $('screen-home');
-      if (homeScreenEl && homeTabs.length) {
-        let homeSwipeStart = null;
-        homeScreenEl.addEventListener('touchstart', (e) => {
-          homeSwipeStart = null;
-          if (!e.changedTouches || e.changedTouches.length !== 1) return;
-          const target = e.target;
-          if (!target || !target.closest) return;
-          if (target.closest('#shortcut-more-menu, input, textarea, select')) return;
-          let node = target;
-          while (node && node !== homeScreenEl) {
-            const ox = window.getComputedStyle(node).overflowX;
-            if ((ox === 'auto' || ox === 'scroll') && node.scrollWidth > node.clientWidth) return;
-            node = node.parentElement;
-          }
-          const t = e.changedTouches[0];
-          homeSwipeStart = { x: t.clientX, y: t.clientY };
-        }, { passive: true });
-        homeScreenEl.addEventListener('touchend', (e) => {
-          if (!homeSwipeStart || !e.changedTouches || !e.changedTouches.length) return;
-          const t = e.changedTouches[0];
-          const dx = t.clientX - homeSwipeStart.x;
-          const dy = t.clientY - homeSwipeStart.y;
-          homeSwipeStart = null;
-          if (Math.abs(dx) < 56 || Math.abs(dx) <= 1.6 * Math.abs(dy)) return;
-          const current = homeTabs.findIndex((tab) => tab.classList.contains('active'));
-          if (current < 0) return;
-          const next = current + (dx < 0 ? 1 : -1);
-          if (next < 0 || next >= homeTabs.length) return;
-          activateHomeTab(homeTabs[next], true);
-        }, { passive: true });
       }
 
       // Native Android Bridge Callbacks
@@ -2289,17 +2102,15 @@
         openFormatModal(url);
       };
 
-      // The in-app browser's SEARCH tab hands control back here: land on
-      // Home with the SEARCH tab active and the URL input focused.
+      // The native SEARCH tab (in-app pager) hands control back
+      // here: land on Home with the URL input focused.
       window.onNativeBrowserSearchRequested = function () {
         switchScreen('home');
-        const searchTab = document.getElementById('shortcut-search');
-        if (searchTab) activateHomeTab(searchTab, false);
-        else focusUrlInput();
+        focusUrlInput();
       };
 
-      // The in-app browser's bottom navigation hands off here: switch
-      // to the requested main screen.
+      // The native bottom navigation (in-app pager) hands off here:
+      // switch to the requested main screen.
       window.onNativeBrowserNavigate = function (screen) {
         if (['home', 'downloads', 'library', 'settings'].indexOf(screen) !== -1) switchScreen(screen);
       };
