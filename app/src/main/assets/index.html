@@ -2053,13 +2053,11 @@
       // The quick-site tabs (Search / YouTube / YT Music / More) are
       // a native tab bar now, shared with the browser panes of the
       // in-app pager. The native SEARCH tab lands here through
-      // onNativeBrowserSearchRequested, which only needs this input
-      // focus helper.
-      function focusUrlInput() {
-        const shell = $('url-input-shell');
-        if (shell) shell.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        setTimeout(() => { try { urlInput.focus(); } catch (_) {} }, 250);
-      }
+      // onNativeBrowserSearchRequested. It deliberately does NOT
+      // focus the URL input: focusing would pop the soft keyboard,
+      // and because the activity window is adjustResize that resizes
+      // the window and visibly moves the native bottom navigation
+      // bar. The user taps the input himself when he wants to type.
 
       // Native Android Bridge Callbacks
       window.onNativePreferencesLoaded = function (themeMode, systemDark, clipEnabled) {
@@ -2103,10 +2101,11 @@
       };
 
       // The native SEARCH tab (in-app pager) hands control back
-      // here: land on Home with the URL input focused.
+      // here: land on Home. No programmatic input focus (see the
+      // note above) so returning from a browser pane never pops the
+      // keyboard or shifts the native bottom navigation bar.
       window.onNativeBrowserSearchRequested = function () {
         switchScreen('home');
-        focusUrlInput();
       };
 
       // The native bottom navigation (in-app pager) hands off here:

@@ -49,6 +49,7 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
@@ -471,6 +472,7 @@ class MainActivity : AppCompatActivity() {
     private var chromeAccent: Int = Color.parseColor("#2563EB")
     private var chromeDividerColor: Int = Color.parseColor("#E2E8F0")
     private var pagerPage: Int = 0
+    private var lastSettledPagerPage: Int = 0
     private var highlightedPagerTab: Int = 0
     private var uiScreen: String = "home"
     private var sitePaneEnabled: Boolean = false
@@ -1882,11 +1884,37 @@ class MainActivity : AppCompatActivity() {
 
     private fun onPagerPageSelected(page: Int) {
         pagerPage = page
+        if (page != lastSettledPagerPage) {
+            // A pane change must be keyboard-neutral. The window is
+            // adjustResize, so any soft-keyboard show/hide resizes the
+            // whole chrome column and visibly rides the bottom nav up
+            // or down. If the outgoing pane had the keyboard up (e.g.
+            // YouTube's search), an untouched IME session would stay
+            // bound to the now off-screen WebView and close at some
+            // later, unrelated tap — dropping the nav then instead.
+            // Settle every pane change with the keyboard dismissed so
+            // the bottom nav never moves as a side effect of leaving
+            // or entering a pane.
+            dismissKeyboardOnPaneChange(lastSettledPagerPage)
+            lastSettledPagerPage = page
+        }
         if (page != 0) ensureBrowserPane(page)
         if (page == 0 && ::browserProgressBar.isInitialized) {
             browserProgressBar.visibility = View.INVISIBLE
         }
         updateBottomNavHighlight()
+    }
+
+    /** Drop the outgoing pane's input focus and hide the soft keyboard. */
+    private fun dismissKeyboardOnPaneChange(fromPage: Int) {
+        val outgoing: View? = when (fromPage) {
+            0 -> if (::webView.isInitialized) webView else null
+            else -> browserPanes.getOrNull(fromPage)
+        }
+        outgoing?.clearFocus()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val token = outgoing?.windowToken ?: window.decorView.windowToken
+        imm?.hideSoftInputFromWindow(token, 0)
     }
 
     /** JS interface exposed ONLY in the browser panes' WebViews. */
