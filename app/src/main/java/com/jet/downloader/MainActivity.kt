@@ -225,14 +225,157 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         } catch (e) {}
       }
     }
-    var WATCH_META_SELECTOR = [
+    var WATCH_META_SELECTORS = [
+      'ytm-slim-video-metadata-section-renderer',
       'ytm-slim-video-metadata-renderer',
       'ytm-video-metadata-renderer',
       'ytm-slim-video-information-renderer',
       'ytm-watch-metadata',
       'ytmusic-slim-metadata-renderer'
-    ].join(',');
+    ];
     var WATCH_PLAYER_SELECTOR = '#movie_player,ytm-player,#player-container-id,.html5-video-player';
+    var WATCH_COMMENTS_SELECTORS = [
+      'ytm-comments',
+      '#comments',
+      'ytm-comment-section-renderer',
+      'ytm-comments-entry-point-header-renderer',
+      'comments-entry-point-teaser-view-model',
+      'yt-comment-teaser-carousel-item-view-model'
+    ];
+    function playerBottomEdge() {
+      // The selector list matches nested elements (container and the
+      // player inside it); the video area ends at the lowest bottom.
+      var nodes = document.querySelectorAll(WATCH_PLAYER_SELECTOR);
+      var bottom = null;
+      for (var i = 0; i < nodes.length; i++) {
+        try {
+          var r = nodes[i].getBoundingClientRect();
+          if (r && typeof r.bottom === 'number' && (bottom === null || r.bottom > bottom)) bottom = r.bottom;
+        } catch (e) {}
+      }
+      return bottom;
+    }
+    function rectChecksActive(pb) {
+      // Rect comparisons are only meaningful while the below-player
+      // content actually sits below the (sticky) player — near the
+      // top of the page. Once the user scrolls, in-flow rects slide
+      // under the sticky player and every comparison inverts, so the
+      // checks must switch off and DOM order alone decides. They are
+      // active iff some metadata/comments candidate currently begins
+      // at or below the player's bottom edge.
+      if (pb === null) return false;
+      var lists = [WATCH_COMMENTS_SELECTORS, WATCH_META_SELECTORS];
+      for (var i = 0; i < lists.length; i++) {
+        for (var j = 0; j < lists[i].length; j++) {
+          var nodes = document.querySelectorAll(lists[i][j]);
+          for (var k = 0; k < nodes.length; k++) {
+            try {
+              var r = nodes[k].getBoundingClientRect();
+              if (r && typeof r.top === 'number' && r.top >= pb - 4) return true;
+            } catch (e) {}
+          }
+        }
+      }
+      return false;
+    }
+    function startsBelowPlayer(el, pb, checksOn) {
+      // Without a measurable player there is nothing to be above.
+      // Otherwise (while rect checks are active) the candidate anchor
+      // must begin at or below the player's bottom edge, with a small
+      // tolerance for layout overlap: a same-named element sitting
+      // above the video must never win.
+      if (pb === null || !checksOn) return true;
+      if (!el) return false;
+      try {
+        var r = el.getBoundingClientRect();
+        if (!r || typeof r.top !== 'number') return true;
+        return r.top >= pb - 4;
+      } catch (e) { return true; }
+    }
+    function placedBelowPlayer(btn, pb, checksOn) {
+      // Post-insert verification, same gating as startsBelowPlayer:
+      // the button itself must not measure above the player's bottom
+      // edge (the body-level sticky-player trap puts it at the very
+      // top of the page even though the DOM spot looked plausible).
+      if (pb === null || !checksOn) return true;
+      try {
+        var r = btn.getBoundingClientRect();
+        if (!r || typeof r.top !== 'number') return true;
+        return r.top >= pb - 4;
+      } catch (e) { return true; }
+    }
+    function makeWatchButton() {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'jet-watch-dl';
+      btn.textContent = 'Download';
+      btn.setAttribute('aria-label', 'Download this video with JET');
+      btn.style.cssText = 'display:block;width:calc(100% - 24px);margin:12px auto;height:48px;border-radius:999px;border:none;background:#FFD60A;color:#000;font-weight:700;font-size:16px;text-align:center;cursor:pointer;padding:0;';
+      btn.addEventListener('click', function (ev) {
+        try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+        try { if (window.JetBrowserDl) window.JetBrowserDl.download(location.href); } catch (e) {}
+      }, true);
+      btn.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
+      return btn;
+    }
+    function followsPlayer(el) {
+      // Document order is scroll-invariant: a genuine below-player
+      // block always FOLLOWS the player element in the document,
+      // while stray same-named elements above the video precede it.
+      var p = document.querySelector(WATCH_PLAYER_SELECTOR);
+      if (!p || !el || p === el) return true;
+      try {
+        if (typeof el.compareDocumentPosition === 'function' && typeof p.compareDocumentPosition === 'function') {
+          return (p.compareDocumentPosition(el) & 4) !== 0;
+        }
+      } catch (e) {}
+      return true;
+    }
+    function firstBelowPlayer(selectors, pb, checksOn) {
+      // Scan every match of each selector in document order: an
+      // element above the player (e.g. a stray metadata renderer)
+      // must not shadow the real block below the video.
+      for (var i = 0; i < selectors.length; i++) {
+        var nodes = document.querySelectorAll(selectors[i]);
+        for (var j = 0; j < nodes.length; j++) {
+          if (nodes[j] && nodes[j].parentNode && followsPlayer(nodes[j]) && startsBelowPlayer(nodes[j], pb, checksOn)) return nodes[j];
+        }
+      }
+      return null;
+    }
+    function placeWatchButton(btn, pb, checksOn) {
+      // Primary: directly above the Comments block, SnapTube-style —
+      // player, then title/channel/actions, then Download, then
+      // Comments, then related videos.
+      var anchor = firstBelowPlayer(WATCH_COMMENTS_SELECTORS, pb, checksOn);
+      if (anchor) {
+        anchor.parentNode.insertBefore(btn, anchor);
+        if (placedBelowPlayer(btn, pb, checksOn)) return true;
+        if (btn.parentNode) btn.parentNode.removeChild(btn);
+      }
+      // Fallback: directly under the title/channel metadata block,
+      // but only when that block genuinely sits below the player.
+      anchor = firstBelowPlayer(WATCH_META_SELECTORS, pb, checksOn);
+      if (anchor) {
+        anchor.parentNode.insertBefore(btn, anchor.nextSibling);
+        if (placedBelowPlayer(btn, pb, checksOn)) return true;
+        if (btn.parentNode) btn.parentNode.removeChild(btn);
+      }
+      // Last resort: right after the player element itself (the
+      // outermost match is the player container), i.e. at the very
+      // top of the below-player content — never above the video.
+      // Guard: on m.youtube the player container is hoisted to body
+      // level as a sticky element; inserting after it there strands
+      // the button at the very top of the page, so a body-level
+      // player is not a usable anchor — wait for a real one instead.
+      var player = document.querySelector(WATCH_PLAYER_SELECTOR);
+      if (player && player.parentNode && player.parentNode !== document.body && player.parentNode !== document.documentElement) {
+        player.parentNode.insertBefore(btn, player.nextSibling);
+        if (placedBelowPlayer(btn, pb, checksOn)) return true;
+        if (btn.parentNode) btn.parentNode.removeChild(btn);
+      }
+      return false;
+    }
     function decorateWatch() {
       try {
         var legacy = document.querySelector('.jet-dl-watch');
@@ -242,25 +385,25 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
           if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
           return;
         }
-        if (existing) return;
-        // SnapTube-style: an in-flow pill directly under the title /
-        // channel metadata block, so it scrolls away with the page.
-        // Fall back to right after the player when no metadata block
-        // is in the DOM yet; the next decorate pass retries otherwise.
-        var anchor = document.querySelector(WATCH_META_SELECTOR) || document.querySelector(WATCH_PLAYER_SELECTOR);
-        if (!anchor || !anchor.parentNode) return;
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'jet-watch-dl';
-        btn.textContent = 'Download';
-        btn.setAttribute('aria-label', 'Download this video with JET');
-        btn.style.cssText = 'display:block;width:calc(100% - 24px);margin:12px auto;height:48px;border-radius:999px;border:none;background:#FFD60A;color:#000;font-weight:700;font-size:16px;text-align:center;cursor:pointer;padding:0;';
-        btn.addEventListener('click', function (ev) {
-          try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
-          try { if (window.JetBrowserDl) window.JetBrowserDl.download(location.href); } catch (e) {}
-        }, true);
-        btn.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
-        anchor.parentNode.insertBefore(btn, anchor.nextSibling);
+        var pb = playerBottomEdge();
+        var checksOn = rectChecksActive(pb);
+        if (existing) {
+          // Self-heal: a YouTube re-render (or an older build) can
+          // leave the button stranded above the player; relocate it
+          // under the video instead of leaving it there. Only while
+          // rect checks are active — a correctly placed button that
+          // has merely scrolled under the sticky player is fine.
+          var stranded = false;
+          if (pb !== null && checksOn) {
+            try { stranded = existing.getBoundingClientRect().top < pb - 4; } catch (e) {}
+          }
+          if (!stranded) return;
+          if (existing.parentNode) existing.parentNode.removeChild(existing);
+        }
+        // SnapTube-style: an in-flow pill under the title/channel
+        // block, directly above Comments, scrolling with the page.
+        // If no safe anchor exists yet, the next pass retries.
+        if (!placeWatchButton(makeWatchButton(), pb, checksOn)) return;
       } catch (e) {}
     }
     function hidePivotBar() {
@@ -1817,9 +1960,9 @@ class MainActivity : AppCompatActivity() {
             )
         }
         addBottomNavItem(bar, R.drawable.ic_nav_home, R.drawable.ic_nav_home_solid, "Home", "home")
-        addBottomNavItem(bar, R.drawable.ic_nav_download, 0, "Downloads", "downloads")
-        addBottomNavItem(bar, R.drawable.ic_nav_library, 0, "Library", "library")
-        addBottomNavItem(bar, R.drawable.ic_nav_settings, 0, "Settings", "settings")
+        addBottomNavItem(bar, R.drawable.ic_nav_download, R.drawable.ic_nav_download_solid, "Downloads", "downloads")
+        addBottomNavItem(bar, R.drawable.ic_nav_library, R.drawable.ic_nav_library_solid, "Library", "library")
+        addBottomNavItem(bar, R.drawable.ic_nav_settings, R.drawable.ic_nav_settings_solid, "Settings", "settings")
         return bar
     }
 
