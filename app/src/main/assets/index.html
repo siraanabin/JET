@@ -1420,10 +1420,10 @@
           { id: 'vid-240', group: 'video', name: 'Fast (240p)', desc: 'Low quality for quick play', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 240, compact: false, available: null },
           { id: 'vid-360', group: 'video', name: 'Fast (360p)', desc: 'Normal quality for quick play', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 360, compact: true, available: null },
           { id: 'vid-480', group: 'video', name: 'Fast (480p)', desc: 'Normal quality for quick play', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 480, compact: false, available: null },
-          { id: 'vid-720', group: 'video', name: 'High quality (720p)', desc: 'HD clear view', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 720, compact: false, available: null },
+          { id: 'vid-720', group: 'video', name: 'High quality (720p)', desc: 'HD clear view', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 720, compact: true, available: null },
           { id: 'vid-1080', group: 'video', name: 'High quality (1080p)', desc: 'Full HD details for full screen play', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 1080, compact: true, available: null },
-          { id: 'vid-2k', group: 'video', name: 'High quality (2K)', desc: 'Quad HD 1440p details', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 1440, compact: true, available: null },
-          { id: 'vid-4k', group: 'video', name: 'High quality (4K)', desc: 'Ultra HD 2160p details', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 2160, compact: true, available: null }
+          { id: 'vid-2k', group: 'video', name: 'High quality (2K)', desc: 'Quad HD 1440p details', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 1440, compact: false, available: null },
+          { id: 'vid-4k', group: 'video', name: 'High quality (4K)', desc: 'Ultra HD 2160p details', sizeText: 'Calculating…', ext: 'mp4', bitrate: '', maxHeight: 2160, compact: false, available: null }
         ],
         activeDownloads: [],
         doneDownloads: (() => { try { const cached = JSON.parse(localStorage.getItem('jet-done-downloads-v1') || '[]'); return Array.isArray(cached) ? cached.map(({ telemetrySummary, telemetryDisplay, ...item }) => item) : []; } catch (_) { return []; } })(),
@@ -2334,12 +2334,26 @@
             maxHeight:source.height, sourceId:source.id,
             name:(aliasId === 'vid-360' ? 'Fast' : 'High quality') + ' (' + source.resolution + ')' });
         };
-        const fastSource = actualVideoFormats.filter(stream => stream.shortSide <= 360).slice(-1)[0];
-        const highSource = actualVideoFormats.filter(stream => stream.shortSide <= 1080).slice(-1)[0];
+        // Main-sheet tiers: each tier row takes the best actual format from its
+        // own band (360: <=360, 720: 361-720, 1080: 721-1080), so a video that
+        // tops out at 720p shows 360/720 rows only — never a fake 1080p row.
+        // A format that is itself another main tier's row is never borrowed as
+        // a source (it renders as its own row). 2K/4K are not main tiers; they
+        // live under "More formats".
+        const mainTierIds = ['vid-360', 'vid-720', 'vid-1080'];
+        const tierSource = (tierId, inBand) => actualVideoFormats
+          .filter(stream => inBand(stream.shortSide) && (stream.id === tierId || !mainTierIds.includes(stream.id)))
+          .slice(-1)[0];
+        const fastSource = tierSource('vid-360', (s) => s <= 360);
+        const midSource = tierSource('vid-720', (s) => s > 360 && s <= 720);
+        const highSource = tierSource('vid-1080', (s) => s > 720 && s <= 1080);
         applyAlias('vid-360', fastSource);
+        applyAlias('vid-720', midSource);
         applyAlias('vid-1080', highSource);
         if (!state.formats.some(stream => stream.id === state.selectedFormatId && stream.group === 'video' && stream.available)) {
-          state.selectedFormatId = highSource ? 'vid-1080' : fastSource ? 'vid-360' : (actualVideoFormats[0]?.id || 'aud-fast');
+          const tierPick = ['vid-1080', 'vid-720', 'vid-360']
+            .find(id => { const s = state.formats.find(f => f.id === id); return s && s.available; });
+          state.selectedFormatId = tierPick || (actualVideoFormats[0]?.id || 'aud-fast');
         }
         renderFormatLists();
       }
@@ -2871,16 +2885,23 @@
           .filter((f) => f.group === 'music' && f.compact)
           .map((f) => renderFormatRow(f, false)).join('');
         $('compact-video-list').innerHTML = state.formats
-          // 2K/4K belong in the default sheet whenever they are available for
-          // the video; do not gate them on the per-row compact flag (that flag
-          // alone kept them hidden under "More formats").
-          .filter((f) => f.group === 'video' && state.videoStreamsReady && f.available && (f.compact || f.id === 'vid-2k' || f.id === 'vid-4k'))
+          // The main sheet shows exactly the three quick tiers (360/720/1080,
+          // selected by the compact flag); 2K/4K and everything else live
+          // under "More formats".
+          .filter((f) => f.group === 'video' && state.videoStreamsReady && f.available && f.compact)
           .map((f) => renderFormatRow(f, false)).join('');
         $('full-music-list').innerHTML = state.formats
           .filter((f) => f.group === 'music')
           .map((f) => renderFormatRow(f, true)).join('');
+        // "More formats" holds every available video format that is not
+        // already shown in the main list: neither a main tier row itself nor
+        // the exact source format a main tier row aliases.
+        const mainVideoTierIds = ['vid-360', 'vid-720', 'vid-1080'];
+        const mainVideoSourceIds = new Set(state.formats
+          .filter((f) => mainVideoTierIds.includes(f.id) && f.available)
+          .map((f) => f.sourceId || f.id));
         $('full-video-list').innerHTML = state.formats
-          .filter((f) => f.group === 'video' && state.videoStreamsReady && f.available && !(['vid-360','vid-1080'].includes(f.id) && f.sourceId !== f.id))
+          .filter((f) => f.group === 'video' && state.videoStreamsReady && f.available && !mainVideoTierIds.includes(f.id) && !mainVideoSourceIds.has(f.id))
           .map((f) => renderFormatRow(f, true)).join('');
         refreshIcons();
       }
