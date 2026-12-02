@@ -1,8 +1,10 @@
 {
-  "versionCode": 411,
-  "versionName": "0.9.68",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.68/app-universal-release.apk",
+  "versionCode": 412,
+  "versionName": "0.9.69",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.69/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.69 (versionCode 412)",
+    "More formats now lists every format, including the ones on the main sheet",
     "Bumped app version to 0.9.68 (versionCode 411)",
     "Watch page: the Download row now sits above Comments with audio and more buttons beside it, SnapTube-style",
     "Bumped app version to 0.9.67 (versionCode 410)",

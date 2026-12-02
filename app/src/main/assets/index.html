@@ -2762,15 +2762,18 @@
         $('full-music-list').innerHTML = state.formats
           .filter((f) => f.group === 'music')
           .map((f) => renderFormatRow(f, true)).join('');
-        // "More formats" holds every available video format that is not
-        // already shown in the main list: neither a main tier row itself nor
-        // the exact source format a main tier row aliases.
+        // "More formats" is the complete list: every available video
+        // format, including the main sheet's tier rows, in model order.
+        // The one exception is a non-tier format that an available main
+        // tier row aliases as its source — that is the same underlying
+        // stream, and the tier row represents it, so each source still
+        // appears exactly once.
         const mainVideoTierIds = ['vid-360', 'vid-720', 'vid-1080'];
-        const mainVideoSourceIds = new Set(state.formats
-          .filter((f) => mainVideoTierIds.includes(f.id) && f.available)
-          .map((f) => f.sourceId || f.id));
+        const aliasedVideoSourceIds = new Set(state.formats
+          .filter((f) => mainVideoTierIds.includes(f.id) && f.available && f.sourceId && f.sourceId !== f.id)
+          .map((f) => f.sourceId));
         $('full-video-list').innerHTML = state.formats
-          .filter((f) => f.group === 'video' && state.videoStreamsReady && f.available && !mainVideoTierIds.includes(f.id) && !mainVideoSourceIds.has(f.id))
+          .filter((f) => f.group === 'video' && state.videoStreamsReady && f.available && !aliasedVideoSourceIds.has(f.id))
           .map((f) => renderFormatRow(f, true)).join('');
         refreshIcons();
       }
