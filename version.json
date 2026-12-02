@@ -1,8 +1,10 @@
 {
-  "versionCode": 415,
-  "versionName": "0.9.72",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.72/app-universal-release.apk",
+  "versionCode": 416,
+  "versionName": "0.9.73",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.73/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.73 (versionCode 416)",
+    "YouTube items now use a custom orange download icon",
     "Bumped app version to 0.9.72 (versionCode 415)",
     "Tab swipe is less sensitive, the YouTube feed chip bar and YT Music's own top bar are gone, leaving a tab pauses its video, the watch-page headphone is now a background-play toggle with a quiet notification, and the Downloads list renders your completed files again",
     "Watch page: the video title is visible again above the Download row",
