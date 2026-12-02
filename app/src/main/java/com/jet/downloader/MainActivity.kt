@@ -210,10 +210,15 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
     ].join(',');
     function decorateItems() {
       var items = document.querySelectorAll(ITEM_SELECTOR);
+      var playerBox = document.querySelector('#player-container-id');
       for (var i = 0; i < items.length; i++) {
         var item = items[i];
         try {
           if (item.getAttribute('data-jet-dl') === '1') continue;
+          // Never decorate a renderer that lives inside the player
+          // itself (end-screen / overlay items): its button would
+          // paint over the video.
+          if (playerBox && item !== playerBox && isDescendantOf(item, playerBox)) continue;
           if (item.querySelector('.jet-dl-btn')) { item.setAttribute('data-jet-dl', '1'); continue; }
           var url = watchUrlFrom(item);
           if (!url) continue;
@@ -225,6 +230,46 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         } catch (e) {}
       }
     }
+    function playerRect() {
+      var el = document.querySelector('#player-container-id') || document.querySelector(WATCH_PLAYER_SELECTOR);
+      if (!el) return null;
+      try {
+        var r = el.getBoundingClientRect();
+        return (r && r.height > 0 && r.width > 0) ? r : null;
+      } catch (e) { return null; }
+    }
+    function syncItemButtonVisibility() {
+      // A related item that scrolls UNDER the sticky player keeps
+      // its button in the item's stacking context, which paints
+      // above the player — the button appears to float on top of
+      // the video. Hide any item button whose own rect intersects
+      // the player container's rect; it reappears once scrolled
+      // clear. On pages without a player nothing is hidden.
+      var pr = playerRect();
+      var btns = document.querySelectorAll('.jet-dl-btn');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        var hide = false;
+        if (pr) {
+          try {
+            var r = b.getBoundingClientRect();
+            hide = r.bottom > pr.top && r.top < pr.bottom && r.right > pr.left && r.left < pr.right;
+          } catch (e) {}
+        }
+        var want = hide ? 'none' : '';
+        if (b.style.display !== want) b.style.display = want;
+      }
+    }
+    var visSyncPending = false;
+    function scheduleVisSync() {
+      if (visSyncPending) return;
+      visSyncPending = true;
+      setTimeout(function () {
+        visSyncPending = false;
+        try { syncItemButtonVisibility(); } catch (e) {}
+        closeWatchMenu();
+      }, 120);
+    }
     var WATCH_META_SELECTORS = [
       'ytm-slim-video-metadata-section-renderer',
       'ytm-slim-video-metadata-renderer',
@@ -234,6 +279,16 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       'ytmusic-slim-metadata-renderer'
     ];
     var WATCH_PLAYER_SELECTOR = '#movie_player,ytm-player,#player-container-id,.html5-video-player';
+    // The channel/actions block inside the slim metadata section:
+    // on the current m.youtube DOM the metadata section has exactly
+    // two children — the title view model, then this action bar
+    // (channel avatar, Subscribe, like/dislike/share). The Download
+    // row belongs BETWEEN them (SnapTube order).
+    var WATCH_ACTION_SELECTORS = [
+      'ytm-slim-video-action-bar-renderer',
+      'ytm-slim-owner-renderer',
+      'ytm-video-engagement-bar-renderer'
+    ];
     var WATCH_COMMENTS_SELECTORS = [
       'ytm-comments',
       '#comments',
@@ -347,9 +402,10 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       }
       return svg;
     }
+    function stopEvent(ev) { try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {} }
     function wireWatchClick(el, audio) {
       el.addEventListener('click', function (ev) {
-        try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+        stopEvent(ev);
         try {
           if (!window.JetBrowserDl) return;
           if (audio && window.JetBrowserDl.downloadAudio) window.JetBrowserDl.downloadAudio(location.href);
@@ -358,12 +414,136 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       }, true);
       el.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
     }
+    function watchPageTitle() {
+      var t = '';
+      try {
+        var h = document.querySelector('yt-video-metadata-view-model h2, ytm-slim-video-metadata-section-renderer h2, ytm-slim-video-information-renderer h2');
+        if (h && h.textContent) t = h.textContent.trim();
+      } catch (e) {}
+      if (!t) {
+        try {
+          var m = document.querySelector('meta[name="title"]');
+          if (m) t = (m.getAttribute('content') || '').trim();
+        } catch (e) {}
+      }
+      if (!t) t = document.title || '';
+      if (t.slice(-10) === ' - YouTube') t = t.slice(0, -10);
+      return t.trim();
+    }
+    function wireListenClick(el) {
+      // Headphone = LISTEN: pause the page's video (so the two
+      // never play together) and hand the watch URL to the native
+      // music service via the listen bridge, which resolves the
+      // best audio stream and plays it in the background. Older
+      // builds without the bridge fall back to the audio sheet.
+      el.addEventListener('click', function (ev) {
+        stopEvent(ev);
+        try {
+          var v = document.querySelector('#movie_player video, video');
+          if (v) { try { v.pause(); } catch (e) {} }
+          if (!window.JetBrowserDl) return;
+          if (window.JetBrowserDl.listen) window.JetBrowserDl.listen(location.href, watchPageTitle());
+          else if (window.JetBrowserDl.downloadAudio) window.JetBrowserDl.downloadAudio(location.href);
+          else window.JetBrowserDl.download(location.href);
+        } catch (e) {}
+      }, true);
+      el.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
+    }
+    function toastMsg(text) {
+      try {
+        var old = document.getElementById('jet-watch-toast');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+        var t = document.createElement('div');
+        t.id = 'jet-watch-toast';
+        t.textContent = text;
+        t.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:2147483647;background:rgba(20,20,20,0.92);color:#fff;font-size:14px;padding:10px 18px;border-radius:999px;pointer-events:none;';
+        document.body.appendChild(t);
+        setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 1600);
+      } catch (e) {}
+    }
+    function copyWatchLink() {
+      var url = location.href;
+      function done(ok) { toastMsg(ok ? 'Link copied' : 'Copy failed'); }
+      function fallback() {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = url;
+          ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = false;
+          try { ok = document.execCommand('copy'); } catch (e) {}
+          if (ta.parentNode) ta.parentNode.removeChild(ta);
+          done(!!ok);
+        } catch (e) { done(false); }
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(function () { done(true); }, function () { fallback(); });
+        } else fallback();
+      } catch (e) { fallback(); }
+    }
+    var openWatchMenuEl = null;
+    function closeWatchMenu() {
+      if (openWatchMenuEl) {
+        try { openWatchMenuEl.style.display = 'none'; } catch (e) {}
+        openWatchMenuEl = null;
+      }
+    }
+    function buildWatchMenu(row) {
+      // Small popup under the row (DOM APIs only — Trusted Types).
+      // Fixed light card with dark text so it reads on both the
+      // light and dark page themes.
+      var menu = document.createElement('div');
+      menu.id = 'jet-watch-menu';
+      menu.style.cssText = 'position:absolute;top:56px;right:0;z-index:1000;min-width:196px;background:#fff;color:#111;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.35);padding:6px;display:none;box-sizing:border-box;';
+      function item(label, action) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.style.cssText = 'display:block;width:100%;text-align:left;background:transparent;border:none;color:inherit;font-size:15px;padding:12px 14px;cursor:pointer;border-radius:8px;';
+        b.addEventListener('click', function (ev) {
+          stopEvent(ev);
+          closeWatchMenu();
+          try { action(); } catch (e) {}
+        }, true);
+        b.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
+        return b;
+      }
+      menu.appendChild(item('Download video', function () {
+        if (window.JetBrowserDl) window.JetBrowserDl.download(location.href);
+      }));
+      menu.appendChild(item('Download MP3', function () {
+        if (!window.JetBrowserDl) return;
+        if (window.JetBrowserDl.downloadAudio) window.JetBrowserDl.downloadAudio(location.href);
+        else window.JetBrowserDl.download(location.href);
+      }));
+      menu.appendChild(item('Copy link', function () { copyWatchLink(); }));
+      row.appendChild(menu);
+      return menu;
+    }
+    function wireMoreClick(el, row) {
+      el.addEventListener('click', function (ev) {
+        stopEvent(ev);
+        try {
+          var menu = document.getElementById('jet-watch-menu');
+          if (!menu || menu.parentNode !== row) menu = buildWatchMenu(row);
+          if (openWatchMenuEl === menu && menu.style.display !== 'none') { closeWatchMenu(); return; }
+          closeWatchMenu();
+          menu.style.display = 'block';
+          openWatchMenuEl = menu;
+        } catch (e) {}
+      }, true);
+      el.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
+    }
     function makeWatchRow() {
       // SnapTube-style row: a flexible yellow Download pill, then
-      // circular headphone (audio download) and more-options buttons.
+      // circular headphone (listen to the audio) and more-options
+      // buttons. The row anchors the more-menu popup.
       var row = document.createElement('div');
       row.id = 'jet-watch-row';
-      row.style.cssText = 'display:flex;align-items:center;gap:10px;margin:12px;box-sizing:border-box;';
+      row.style.cssText = 'position:relative;display:flex;align-items:center;gap:10px;margin:12px;box-sizing:border-box;';
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'jet-watch-dl';
@@ -375,18 +555,18 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       var audio = document.createElement('button');
       audio.type = 'button';
       audio.id = 'jet-watch-audio';
-      audio.setAttribute('aria-label', 'Download audio with JET');
+      audio.setAttribute('aria-label', 'Listen to this video as audio with JET');
       audio.style.cssText = ICON_BTN_CSS;
       audio.appendChild(makeSvgIcon('audio'));
-      wireWatchClick(audio, true);
+      wireListenClick(audio);
       row.appendChild(audio);
       var more = document.createElement('button');
       more.type = 'button';
       more.id = 'jet-watch-more';
-      more.setAttribute('aria-label', 'More download options');
+      more.setAttribute('aria-label', 'More options');
       more.style.cssText = ICON_BTN_CSS;
       more.appendChild(makeSvgIcon('more'));
-      wireWatchClick(more, false);
+      wireMoreClick(more, row);
       row.appendChild(more);
       return row;
     }
@@ -453,19 +633,58 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       }
       return null;
     }
-    function placeWatchRow(row, pb, checksOn) {
-      // Primary: directly above the whole Comments block (never
-      // inside its card), SnapTube-style — player, then
-      // title/channel/actions, then the Download row, then Comments,
-      // then related videos.
+    function commentsSectionBelowPlayer(pb, checksOn) {
       var candidate = firstBelowPlayer(WATCH_COMMENTS_SELECTORS, pb, checksOn);
-      if (candidate) {
-        var section = commentsSectionOf(candidate);
-        if (section && section.parentNode && followsPlayer(section) && startsBelowPlayer(section, pb, checksOn)) {
-          section.parentNode.insertBefore(row, section);
-          if (placedBelowPlayer(row, pb, checksOn) && !isDescendantOf(row, section)) return true;
-          if (row.parentNode) row.parentNode.removeChild(row);
+      if (!candidate) return null;
+      var section = commentsSectionOf(candidate);
+      if (section && section.parentNode && followsPlayer(section) && startsBelowPlayer(section, pb, checksOn)) return section;
+      return null;
+    }
+    function findMetaBoundary(pb, checksOn) {
+      // The SnapTube spot: inside the slim metadata section, the
+      // boundary between the title/info block and the channel/
+      // actions block. Returns the section plus the direct child
+      // that holds the actions block (the row goes before it), or
+      // null when this page's metadata has no such split.
+      for (var i = 0; i < WATCH_META_SELECTORS.length; i++) {
+        var sections = document.querySelectorAll(WATCH_META_SELECTORS[i]);
+        for (var j = 0; j < sections.length; j++) {
+          var section = sections[j];
+          if (!section.parentNode || !followsPlayer(section)) continue;
+          var block = null;
+          for (var k = 0; k < WATCH_ACTION_SELECTORS.length && !block; k++) {
+            block = section.querySelector(WATCH_ACTION_SELECTORS[k]);
+          }
+          if (!block) continue;
+          var child = block;
+          while (child.parentNode && child.parentNode !== section) child = child.parentNode;
+          if (child.parentNode !== section) continue;
+          if (!startsBelowPlayer(block, pb, checksOn)) continue;
+          return { section: section, child: child };
         }
+      }
+      return null;
+    }
+    function placeWatchRow(row, pb, checksOn) {
+      // Primary (SnapTube order): INSIDE the metadata section,
+      // between the title block and the channel/actions block —
+      // player, title, Download row, channel/Subscribe/actions,
+      // then Comments, then related videos.
+      var boundary = findMetaBoundary(pb, checksOn);
+      if (boundary) {
+        boundary.section.insertBefore(row, boundary.child);
+        var cs = commentsSectionBelowPlayer(pb, checksOn);
+        if (placedBelowPlayer(row, pb, checksOn) && !(cs && isDescendantOf(row, cs))) return true;
+        if (row.parentNode) row.parentNode.removeChild(row);
+      }
+      // Fallback: directly above the whole Comments block (never
+      // inside its card) — player, title/channel/actions, the
+      // Download row, then Comments, then related videos.
+      var section = commentsSectionBelowPlayer(pb, checksOn);
+      if (section) {
+        section.parentNode.insertBefore(row, section);
+        if (placedBelowPlayer(row, pb, checksOn) && !isDescendantOf(row, section)) return true;
+        if (row.parentNode) row.parentNode.removeChild(row);
       }
       // Fallback: directly under the title/channel metadata block,
       // but only when that block genuinely sits below the player.
@@ -517,19 +736,23 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
             try { bad = existing.getBoundingClientRect().top < pb - 4; } catch (e) {}
           }
           if (!bad) {
-            var candidate = firstBelowPlayer(WATCH_COMMENTS_SELECTORS, pb, checksOn);
-            if (candidate) {
-              var section = commentsSectionOf(candidate);
-              if (section && isDescendantOf(existing, section)) bad = true;
-            }
+            var section = commentsSectionBelowPlayer(pb, checksOn);
+            if (section && isDescendantOf(existing, section)) bad = true;
+          }
+          if (!bad) {
+            // Wrong spot when the metadata boundary is available:
+            // the row must sit directly before the actions block
+            // inside the metadata section (older builds left it
+            // down by the Comments card instead).
+            var boundary = findMetaBoundary(pb, checksOn);
+            if (boundary && !(existing.parentNode === boundary.section && existing.nextElementSibling === boundary.child)) bad = true;
           }
           if (!bad) return;
           if (existing.parentNode) existing.parentNode.removeChild(existing);
         }
-        // SnapTube-style: an in-flow row under the title/channel
-        // block, directly above the Comments card, scrolling with
-        // the page. If no safe anchor exists yet, the next pass
-        // retries.
+        // SnapTube-style: an in-flow row between the title block
+        // and the channel/actions block, scrolling with the page.
+        // If no safe anchor exists yet, the next pass retries.
         if (!placeWatchRow(makeWatchRow(), pb, checksOn)) return;
       } catch (e) {}
     }
@@ -562,7 +785,7 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         }
       } catch (e) {}
     }
-    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); decorateItems(); decorateWatch(); }
+    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); decorateItems(); decorateWatch(); syncItemButtonVisibility(); }
     var pending = false;
     function schedule() {
       if (pending) return;
@@ -590,6 +813,18 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
     window.addEventListener('yt-navigate-finish', schedule);
+    // Scrolling re-checks which item buttons slide under the
+    // sticky player (and closes the watch menu); a tap anywhere
+    // outside the watch row closes the menu.
+    window.addEventListener('scroll', scheduleVisSync, true);
+    document.addEventListener('pointerdown', function (ev) {
+      if (!openWatchMenuEl) return;
+      try {
+        var row = document.getElementById('jet-watch-row');
+        if (row && ev.target && isDescendantOf(ev.target, row)) return;
+      } catch (e) {}
+      closeWatchMenu();
+    }, true);
   } catch (e) {}
 })();
 """
@@ -719,6 +954,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var pendingSharedUrl: String? = null
     private var pendingAudioHint: Boolean = false
+    private var pendingListen: Boolean = false
+    private var pendingListenTitle: String = ""
 
     // ---- SnapTube-style in-app pager + shared native chrome ----
     // Layout (top to bottom): native tab bar / progress bar / pager /
@@ -742,6 +979,7 @@ class MainActivity : AppCompatActivity() {
     private var chromeSignalReceived: Boolean = false
     private val browserPanes = arrayOfNulls<WebView>(4)
     private val browserPlaceholders = arrayOfNulls<View>(4)
+    private val browserPullRefresh = arrayOfNulls<PanePullToRefresh>(4)
     private val chromeDividers = mutableListOf<View>()
     private val pagerTabLabels = mutableListOf<TextView>()
     private val pagerTabUnderlines = mutableListOf<View>()
@@ -1371,14 +1609,31 @@ class MainActivity : AppCompatActivity() {
                 syncDataStorePreferencesToWeb()
                 notifyEngineState()
                 pendingSharedUrl?.let { shared ->
-                    // Audio hint (browser headphone button) rides with
-                    // the pending URL: set the flag before the hand-off
-                    // fires, exactly as in deliverBrowserDownload.
+                    // Audio hint / listen flags (browser pane buttons)
+                    // ride with the pending URL: set the flags before
+                    // the hand-off fires, exactly as in
+                    // deliverBrowserDownload.
                     webView.evaluateJavascript(
                         "window.__jetAudioHint = " + if (pendingAudioHint) "true" else "false",
                         null
                     )
+                    webView.evaluateJavascript(
+                        "window.__jetListen = " + if (pendingListen) "true" else "false",
+                        null
+                    )
+                    if (pendingListen) {
+                        webView.evaluateJavascript(
+                            "window.__jetListenUrl = " + JSONObject.quote(shared),
+                            null
+                        )
+                        webView.evaluateJavascript(
+                            "window.__jetListenTitle = " + JSONObject.quote(pendingListenTitle),
+                            null
+                        )
+                    }
                     pendingAudioHint = false
+                    pendingListen = false
+                    pendingListenTitle = ""
                     callJs("onNativeSharedUrl", JSONObject.quote(shared))
                     pendingSharedUrl = null
                 }
@@ -1568,6 +1823,62 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    /**
+     * Listen mode (browser pane's headphone button): resolve the
+     * page's best audio stream exactly the way the audio download
+     * flow does (NewPipe StreamInfo, best m4a stream), then play
+     * that direct URL through the SAME music service queue as local
+     * playback — foreground media service, notification, and every
+     * onNativeMusic* callback included. Single track: the queue is
+     * replaced, mirroring playAudio from the Library. Any failure
+     * surfaces a toast and re-opens the normal format sheet for the
+     * URL, so the user is never left with silence.
+     */
+    private fun startStreamPlayback(pageUrl:String, title:String, source:String) {
+        val target = pageUrl.trim()
+        if (!target.startsWith("http://") && !target.startsWith("https://")) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val info = getOrFetchStreamInfo(target)
+                val audio = info.audioStreams
+                    .filter { it.isUrl && it.format?.suffix.equals("m4a", ignoreCase = true) }
+                    .maxByOrNull { it.averageBitrate }
+                    ?: info.audioStreams
+                        .filter { it.isUrl && !it.url.isNullOrBlank() }
+                        .maxByOrNull { it.averageBitrate }
+                    ?: throw IllegalStateException("No playable audio stream found")
+                val streamUrl = audio.url ?: throw IllegalStateException("Audio stream URL missing")
+                val trackTitle = title.ifBlank {
+                    runCatching { info.name }.getOrNull().orEmpty()
+                }.ifBlank { "YouTube audio" }
+                val payload = JSONArray().apply {
+                    put(JSONObject().put("path", streamUrl).put("title", trackTitle))
+                }.toString()
+                withContext(Dispatchers.Main) {
+                    musicSourceLabel = source.ifBlank { "YouTube" }
+                    val intent = Intent(this@MainActivity, PlayerPlaybackService::class.java).apply {
+                        action = PlayerPlaybackService.ACTION_SET_QUEUE
+                        putExtra(PlayerPlaybackService.EXTRA_QUEUE_JSON, payload)
+                        putExtra(PlayerPlaybackService.EXTRA_SELECTED_PATH, streamUrl)
+                        putExtra(PlayerPlaybackService.EXTRA_SOURCE, musicSourceLabel)
+                    }
+                    try {
+                        ContextCompat.startForegroundService(this@MainActivity, intent)
+                        connectMusicController()
+                    } catch (e: Exception) {
+                        Log.e("JET-Music", "Stream service start failed", e)
+                        callJs("onNativeMusicError", JSONObject.quote(e.message ?: "Unable to start audio playback"))
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("JET-Music", "Listen resolution failed for $target", e)
+                withContext(Dispatchers.Main) {
+                    callJs("onNativeMusicError", JSONObject.quote("Could not play this audio — pick a format instead"))
+                    callJs("onNativeSharedUrl", JSONObject.quote(target))
+                }
+            }
+        }
+    }
     private var requestedMusicArtworkPath = ""
     private fun pushMusicStateToWeb() {
         val c=musicController?:return;val item=c.currentMediaItem;val meta=item?.mediaMetadata
@@ -1577,7 +1888,11 @@ class MainActivity : AppCompatActivity() {
         if (path.isNotBlank() && path != requestedMusicArtworkPath) {
             requestedMusicArtworkPath = path
             lifecycleScope.launch(Dispatchers.IO) {
-                val artwork = audioThumbnailFromDiskCache(File(path))
+                // Remote stream items (listen mode) have no local
+                // file to read artwork from; the player UI falls
+                // back to its placeholder.
+                val artwork = if (path.startsWith("http://") || path.startsWith("https://")) ""
+                    else audioThumbnailFromDiskCache(File(path))
                 withContext(Dispatchers.Main) {
                     if (musicController?.currentMediaItem?.mediaId == path) {
                         callJs("onNativeMusicArtwork", JSONObject.quote(artwork))
@@ -1862,18 +2177,22 @@ class MainActivity : AppCompatActivity() {
             if (!sharedText.isNullOrEmpty()) {
                 val extracted = extractFirstUrl(sharedText) ?: sharedText
                 if (::webView.isInitialized && webView.url != null) {
-                    // A system share is never an audio-hint hand-off:
-                    // clear the flag first (same batch order as
-                    // deliverBrowserDownload) so it cannot leak in.
+                    // A system share is never an audio-hint or listen
+                    // hand-off: clear the flags first (same batch
+                    // order as deliverBrowserDownload) so they cannot
+                    // leak in.
                     webView.post {
                         if (::webView.isInitialized && !isFinishing && !isDestroyed) {
                             webView.evaluateJavascript("window.__jetAudioHint = false", null)
+                            webView.evaluateJavascript("window.__jetListen = false", null)
                         }
                     }
                     callJs("onNativeSharedUrl", JSONObject.quote(extracted))
                 } else {
                     pendingSharedUrl = extracted
                     pendingAudioHint = false
+                    pendingListen = false
+                    pendingListenTitle = ""
                 }
             }
         }
@@ -1989,6 +2308,7 @@ class MainActivity : AppCompatActivity() {
                 wv.setBackgroundColor(chromeBg)
                 applyBrowserTheme(wv)
             }
+            browserPullRefresh[i]?.refreshColors()
         }
         setActivePagerTab(highlightedPagerTab)
         updateBottomNavHighlight()
@@ -2306,38 +2626,247 @@ class MainActivity : AppCompatActivity() {
             if (target.isEmpty()) return
             runOnUiThread { deliverBrowserDownload(target, audioHint = true) }
         }
+
+        @JavascriptInterface
+        fun listen(url: String, title: String) {
+            val target = url.trim()
+            if (target.isEmpty()) return
+            runOnUiThread {
+                deliverBrowserDownload(target, audioHint = false, listen = true, listenTitle = title.trim())
+            }
+        }
     }
 
     /**
      * A download tap inside a browser pane lands exactly where a
      * system share used to: pane 0 comes forward and the UI WebView
      * receives onNativeSharedUrl (which opens the format sheet).
-     * The watch row's headphone button passes an audio hint: the UI
-     * WebView's window.__jetAudioHint flag is set in the same batch,
-     * flag first, so the sheet flow reads it before rendering and
-     * preselects the first music option (one-shot; plain downloads
-     * clear the flag so it can never leak into a later sheet).
+     * The watch row's buttons steer that hand-off with one-shot
+     * flags, set in the same batch, flags first, so the sheet flow
+     * reads them before rendering:
+     * - audioHint (Download MP3): window.__jetAudioHint makes the
+     *   sheet preselect the first music option.
+     * - listen (headphone): window.__jetListen (+ the URL and title
+     *   it was issued for) makes the sheet flow skip the sheet and
+     *   hand the URL to the background music service instead.
+     * Plain downloads clear both flags so neither can leak into a
+     * later sheet.
      */
-    private fun deliverBrowserDownload(rawUrl: String, audioHint: Boolean = false) {
+    private fun deliverBrowserDownload(
+        rawUrl: String,
+        audioHint: Boolean = false,
+        listen: Boolean = false,
+        listenTitle: String = ""
+    ) {
         val target = rawUrl.trim()
         if (target.isEmpty()) return
         val extracted = extractFirstUrl(target) ?: target
         if (::pagerView.isInitialized) pagerView.goToPage(0, animate = true)
         if (::webView.isInitialized && webView.url != null) {
-            // Flag first, hand-off second: both runnables post to the
-            // same WebView queue, so they run in this order.
+            // Flags first, hand-off second: both runnables post to
+            // the same WebView queue, so they run in this order.
             webView.post {
                 if (::webView.isInitialized && !isFinishing && !isDestroyed) {
                     webView.evaluateJavascript(
                         "window.__jetAudioHint = " + if (audioHint) "true" else "false",
                         null
                     )
+                    webView.evaluateJavascript(
+                        "window.__jetListen = " + if (listen) "true" else "false",
+                        null
+                    )
+                    if (listen) {
+                        webView.evaluateJavascript(
+                            "window.__jetListenUrl = " + JSONObject.quote(extracted),
+                            null
+                        )
+                        webView.evaluateJavascript(
+                            "window.__jetListenTitle = " + JSONObject.quote(listenTitle),
+                            null
+                        )
+                    }
                 }
             }
             callJs("onNativeSharedUrl", JSONObject.quote(extracted))
         } else {
             pendingSharedUrl = extracted
             pendingAudioHint = audioHint
+            pendingListen = listen
+            pendingListenTitle = listenTitle
+        }
+    }
+
+    /**
+     * Pull-to-refresh for one browser pane (hand-rolled: the
+     * project has no SwipeRefreshLayout dependency, and this stays
+     * far lighter). The pane's WebView sits in a container with a
+     * circular badge parked just above the top edge.
+     *
+     * Gesture arbitration: the touch listener only OBSERVES (it
+     * returns false for every event), so it never competes with
+     * anyone. The pager keeps first claim on horizontal drags via
+     * its own intercept (a horizontal claim delivers ACTION_CANCEL
+     * here, which resets the pull). The WebView keeps its normal
+     * vertical scrolling — a pull is only tracked when the gesture
+     * STARTED with the page already at the very top (scrollY == 0)
+     * and moves clearly downward (dy beyond touch slop and
+     * dominant over dx); if scrollY leaves 0 mid-gesture the pull
+     * is cancelled. On release, a damped pull of 64dp or more
+     * reloads the page; the badge stays pinned, spinning, until
+     * the pane reports its load finished (or a main-frame error).
+     */
+    private inner class PanePullToRefresh(private val webView: WebView) {
+        val container = FrameLayout(this@MainActivity)
+        private val badgeSizePx = dp(44)
+        private val hiddenBadgeY = -(badgeSizePx + dp(10)).toFloat()
+        private val maxPullPx = dp(96).toFloat()
+        private val triggerPx = dp(64).toFloat()
+        private val touchSlopPx = ViewConfiguration.get(this@MainActivity).scaledTouchSlop
+        private val badge = FrameLayout(this@MainActivity)
+        private val arrow = TextView(this@MainActivity)
+        private val spinner = ProgressBar(this@MainActivity)
+        private var activePointerId = -1
+        private var downX = 0f
+        private var downY = 0f
+        private var pulling = false
+        private var pullOffsetPx = 0f
+        private var refreshing = false
+
+        init {
+            container.layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            webView.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            container.addView(webView)
+            badge.layoutParams = FrameLayout.LayoutParams(
+                badgeSizePx, badgeSizePx, Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            )
+            badge.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(chromeBg)
+                setStroke(dp(1), chromeDividerColor)
+            }
+            badge.elevation = dp(6).toFloat()
+            badge.visibility = View.INVISIBLE
+            badge.translationY = hiddenBadgeY
+            arrow.text = "↓"
+            arrow.textSize = 20f
+            arrow.setTextColor(chromeAccent)
+            arrow.gravity = Gravity.CENTER
+            arrow.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            spinner.layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+            spinner.visibility = View.GONE
+            runCatching { spinner.indeterminateDrawable?.setTint(chromeAccent) }
+            badge.addView(arrow)
+            badge.addView(spinner)
+            container.addView(badge)
+            webView.setOnTouchListener { _, ev -> onTouch(ev); false }
+        }
+
+        private fun onTouch(ev: MotionEvent) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    activePointerId = ev.getPointerId(0)
+                    downX = ev.x
+                    downY = ev.y
+                    pulling = false
+                    pullOffsetPx = 0f
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (refreshing || activePointerId == -1) return
+                    val idx = ev.findPointerIndex(activePointerId)
+                    if (idx < 0) return
+                    val dx = ev.getX(idx) - downX
+                    val dy = ev.getY(idx) - downY
+                    if (webView.scrollY > 0) {
+                        // The page can scroll again: the pull is
+                        // over, normal scrolling owns the gesture.
+                        if (pulling) resetPull()
+                        pulling = false
+                        return
+                    }
+                    if (!pulling) {
+                        if (dy > touchSlopPx && dy > 1.2f * kotlin.math.abs(dx)) {
+                            pulling = true
+                        } else return
+                    }
+                    if (kotlin.math.abs(dx) > 1.2f * dy) {
+                        // Turning horizontal: yield (the pager's
+                        // intercept will cancel us anyway).
+                        resetPull()
+                        pulling = false
+                        return
+                    }
+                    pullOffsetPx = (dy * 0.8f).coerceIn(0f, maxPullPx)
+                    showPull()
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (pulling) resetPull()
+                    pulling = false
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (refreshing) return
+                    val shouldRefresh = pulling && pullOffsetPx >= triggerPx
+                    pulling = false
+                    if (shouldRefresh) startRefresh() else resetPull()
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    pulling = false
+                    if (!refreshing) resetPull()
+                }
+            }
+        }
+
+        private fun showPull() {
+            badge.visibility = View.VISIBLE
+            badge.translationY = hiddenBadgeY + pullOffsetPx
+            arrow.rotation = if (pullOffsetPx >= triggerPx) 180f else 0f
+        }
+
+        private fun resetPull() {
+            pullOffsetPx = 0f
+            badge.visibility = View.INVISIBLE
+            badge.translationY = hiddenBadgeY
+            arrow.visibility = View.VISIBLE
+            arrow.rotation = 0f
+            spinner.visibility = View.GONE
+        }
+
+        private fun startRefresh() {
+            if (webView.url == null) {
+                resetPull()
+                return
+            }
+            refreshing = true
+            badge.visibility = View.VISIBLE
+            badge.translationY = dp(8).toFloat()
+            arrow.visibility = View.GONE
+            spinner.visibility = View.VISIBLE
+            webView.reload()
+        }
+
+        /** Called by the pane's WebViewClient when a load settles. */
+        fun onLoadFinished() {
+            if (!refreshing) return
+            refreshing = false
+            resetPull()
+        }
+
+        /** Re-apply the current chrome colors after a theme change. */
+        fun refreshColors() {
+            (badge.background as? GradientDrawable)?.let {
+                it.setColor(chromeBg)
+                it.setStroke(dp(1), chromeDividerColor)
+            }
+            arrow.setTextColor(chromeAccent)
+            runCatching { spinner.indeterminateDrawable?.setTint(chromeAccent) }
         }
     }
 
@@ -2387,15 +2916,20 @@ class MainActivity : AppCompatActivity() {
             )
             setBackgroundColor(chromeBg)
         }
+        // The pane lives inside its pull-to-refresh container; the
+        // pager swaps the placeholder for the container so geometry
+        // (and the pager's child order) stays identical.
+        val pullRefresh = PanePullToRefresh(wv)
+        browserPullRefresh[index] = pullRefresh
         configureBrowserPane(wv, index)
         browserPanes[index] = wv
         val placeholder = browserPlaceholders[index]
         val at = if (placeholder != null) pagerView.indexOfChild(placeholder) else -1
         if (at >= 0) {
             pagerView.removeViewAt(at)
-            pagerView.addView(wv, at)
+            pagerView.addView(pullRefresh.container, at)
         } else {
-            pagerView.addView(wv, index.coerceAtMost(pagerView.childCount))
+            pagerView.addView(pullRefresh.container, index.coerceAtMost(pagerView.childCount))
         }
         browserPlaceholders[index] = null
         when (index) {
@@ -2459,11 +2993,23 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                browserPullRefresh[paneIndex]?.onLoadFinished()
                 if (pagerPage == paneIndex) {
                     browserProgressBar.visibility = View.INVISIBLE
                     gateProgressBarVisibility()
                 }
                 injectBrowserDownloadButtons(wv, url)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: android.webkit.WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    browserPullRefresh[paneIndex]?.onLoadFinished()
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -5699,6 +6245,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface fun playAudio(filePath:String,title:String,source:String){startMusicPlayback(filePath,title,source)}
+        @JavascriptInterface fun playAudioStream(url:String,title:String,source:String){startStreamPlayback(url,title,source)}
         @JavascriptInterface fun musicPlayPause(){runOnUiThread{connectMusicController();musicController?.let{if(it.isPlaying)it.pause() else it.play()}}}
         @JavascriptInterface fun musicSeekTo(positionMs:Long){runOnUiThread{connectMusicController();musicController?.seekTo(positionMs.coerceAtLeast(0L))}}
         @JavascriptInterface fun musicNext(){runOnUiThread{connectMusicController();musicController?.let{if(it.hasNextMediaItem())it.seekToNextMediaItem()}}}

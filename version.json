@@ -1,8 +1,11 @@
 {
-  "versionCode": 412,
-  "versionName": "0.9.69",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.69/app-universal-release.apk",
+  "versionCode": 413,
+  "versionName": "0.9.70",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.70/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.70 (versionCode 413)",
+    "Watch page: Download row moved up under the title, headphone plays the audio in the background, more button opens a menu",
+    "Browser: pull down at the top of a page to refresh it",
     "Bumped app version to 0.9.69 (versionCode 412)",
     "More formats now lists every format, including the ones on the main sheet",
     "Bumped app version to 0.9.68 (versionCode 411)",

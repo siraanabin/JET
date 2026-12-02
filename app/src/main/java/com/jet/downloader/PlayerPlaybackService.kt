@@ -449,12 +449,16 @@ class PlayerPlaybackService : MediaSessionService() {
                         val row = rows.optJSONObject(i) ?: continue
                         val path = row.optString("path")
                         if (path.isBlank()) continue
-                        val file = File(path)
-                        if (!file.isFile) continue
+                        // A queue row is either a local file or a
+                        // remote stream URL (listen mode hands the
+                        // service a resolved audio stream URL).
+                        val remote = isRemoteStream(path)
+                        val file = if (remote) null else File(path)
+                        if (!remote && file?.isFile != true) continue
                         if (path == selectedPath) selectedIndex = items.size
                         val title = row.optString("title")
-                            .ifBlank { file.nameWithoutExtension }
-                        items.add(buildMediaItem(file, title))
+                            .ifBlank { file?.nameWithoutExtension ?: "Audio" }
+                        items.add(buildQueueMediaItem(path, title))
                     } catch (t: Throwable) {
                         Log.w("JET-MusicService", "Skipping invalid queue item at index $i", t)
                     }
@@ -465,9 +469,13 @@ class PlayerPlaybackService : MediaSessionService() {
 
             if (items.isEmpty() && selectedPath.isNotBlank()) {
                 try {
-                    val selectedFile = File(selectedPath)
-                    if (selectedFile.isFile) {
-                        items.add(buildMediaItem(selectedFile, selectedFile.nameWithoutExtension))
+                    if (isRemoteStream(selectedPath)) {
+                        items.add(buildQueueMediaItem(selectedPath, "Audio"))
+                    } else {
+                        val selectedFile = File(selectedPath)
+                        if (selectedFile.isFile) {
+                            items.add(buildMediaItem(selectedFile, selectedFile.nameWithoutExtension))
+                        }
                     }
                 } catch (t: Throwable) {
                     Log.w("JET-MusicService", "Invalid selected queue path", t)
@@ -496,6 +504,18 @@ class PlayerPlaybackService : MediaSessionService() {
     private fun buildMediaItem(file: File, title: String): MediaItem =
         MediaItem.Builder().setMediaId(file.absolutePath).setUri(Uri.fromFile(file))
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build()
+
+    private fun isRemoteStream(path: String): Boolean =
+        path.startsWith("http://") || path.startsWith("https://")
+
+    /** Queue rows key media items by their path-or-URL string. */
+    private fun buildQueueMediaItem(key: String, title: String): MediaItem =
+        if (isRemoteStream(key)) {
+            MediaItem.Builder().setMediaId(key).setUri(Uri.parse(key))
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build()
+        } else {
+            buildMediaItem(File(key), title)
+        }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 

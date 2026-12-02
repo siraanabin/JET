@@ -2153,6 +2153,9 @@
         if(info&&info.ok)hideJetRetryBanner();
         if(!info||!info.ok){
           window.__jetAudioHint = false;
+          window.__jetListen = false;
+          window.__jetListenUrl = '';
+          window.__jetListenTitle = '';
           state.videoStreamsReady = true;
           state.formats.forEach(stream=>{stream.sizeText='Size N/A';if(stream.group==='video')stream.available=false;});
           renderFormatLists();
@@ -2223,6 +2226,30 @@
           window.__jetAudioHint = false;
           const firstMusic = state.formats.find(stream => stream.group === 'music' && stream.available);
           if (firstMusic) state.selectedFormatId = firstMusic.id;
+        }
+        // One-shot listen request (browser pane's headphone button):
+        // skip the download sheet entirely and hand the page URL to
+        // the native music service, which resolves the best audio
+        // stream and plays it in the background. The flag is bound
+        // to the URL it was issued for, so a stale flag can never
+        // hijack a later, unrelated sheet; with no playable music
+        // format (or no bridge) the normal sheet below takes over.
+        if (window.__jetListen) {
+          const listenFor = normalizeMediaInfoUrl(window.__jetListenUrl || '');
+          const listenTitle = window.__jetListenTitle || '';
+          window.__jetListen = false;
+          window.__jetListenUrl = '';
+          window.__jetListenTitle = '';
+          if (listenFor && listenFor === normalizeMediaInfoUrl(state.pendingUrl)) {
+            const firstMusic = state.formats.find(stream => stream.group === 'music' && stream.available);
+            if (firstMusic && hasAndroid() && window.JetAndroid.playAudioStream) {
+              window.JetAndroid.playAudioStream(state.pendingUrl, state.fetchedTitle || listenTitle, 'YouTube');
+              $('format-modal').classList.add('hidden');
+              $('fetching-info-bar').classList.add('hidden');
+              state.pendingUrl = '';
+              return;
+            }
+          }
         }
         renderFormatLists();
       }
