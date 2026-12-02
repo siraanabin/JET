@@ -200,6 +200,18 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == RESULT_OK) continuePendingLibraryMutation(skipConsentRequest = true)
         else { pendingLibraryMutation = null; Toast.makeText(this, "Permission was not granted. File unchanged.", Toast.LENGTH_SHORT).show() }
     }
+    // Returning from the All Files Access settings screen: if the user
+    // granted it, the stashed mutation resumes and runs with direct file
+    // operations; if not, the file is left unchanged.
+    private val libraryAllFilesAccessLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val pending = pendingLibraryMutation ?: return@registerForActivityResult
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) {
+            continuePendingLibraryMutation()
+        } else {
+            pendingLibraryMutation = null
+            Toast.makeText(this, "All Files Access is needed to delete or rename files outside the JET folder. File unchanged.", Toast.LENGTH_LONG).show()
+        }
+    }
 
     private val pauseRequestedDownloads = ConcurrentHashMap.newKeySet<String>()
     private val downloadAdmissionMutex = kotlinx.coroutines.sync.Mutex()
@@ -228,6 +240,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private var pendingSharedUrl: String? = null
+    private var pendingBrowserSearch: Boolean = false
     private var lastDeliveredClipboardUrl: String? = null
     private var musicController: MediaController? = null
     private val videoPlaybackStartedReceiver = object : android.content.BroadcastReceiver() {
@@ -742,6 +755,10 @@ class MainActivity : AppCompatActivity() {
                     callJs("onNativeSharedUrl", JSONObject.quote(shared))
                     pendingSharedUrl = null
                 }
+                if (pendingBrowserSearch) {
+                    pendingBrowserSearch = false
+                    callJs("onNativeBrowserSearchRequested", "")
+                }
                 dispatchClipboardUrlToWebView()
                 pushScannedLibraryToWeb()
                 syncNetworkStateToJs()
@@ -1192,6 +1209,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        // The in-app browser's SEARCH tab asks to land back on Home with
+        // the URL input focused and the SEARCH tab active.
+        if (intent?.getBooleanExtra(BrowserActivity.EXTRA_GO_HOME_SEARCH, false) == true) {
+            intent.removeExtra(BrowserActivity.EXTRA_GO_HOME_SEARCH)
+            if (::webView.isInitialized && webView.url != null) {
+                callJs("onNativeBrowserSearchRequested", "")
+            } else {
+                pendingBrowserSearch = true
+            }
+        }
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             if (!sharedText.isNullOrEmpty()) {
@@ -1967,23 +1994,65 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun performLibraryMutation(pending: PendingLibraryMutation, skipConsentRequest: Boolean) {
         val source = File(pending.filePath).canonicalFile
-        val allowedDir = getJetDownloadDir().canonicalFile
-        require(source.parentFile == allowedDir && source.isFile) { "File is outside the JET Library" }
-        val uri = pending.mediaUri ?: findLibraryMediaUri(source) ?: throw IllegalStateException("File is not indexed in MediaStore. Refresh Library and try again.")
+        require(source.isFile) { "File not found. Refresh Library and try again." }
+        val sourceDir = source.parentFile
+            ?: throw IllegalStateException("File not found. Refresh Library and try again.")
+        // The Library lists every audio/video file on the device, so the old
+        // guard (direct children of the JET download folder only) rejected
+        // most listed files with "File is outside the JET Library". The
+        // allowlist is now the library's own scanned set: a path may be
+        // mutated only if the scan itself produced it (or it lives in the
+        // JET folder), which keeps the bridge from being abused for
+        // arbitrary paths that never appeared in the Library. Every
+        // comparison uses canonical paths, so /sdcard-style aliases of the
+        // same file pass the check.
+        val inJetFolder = sourceDir == getJetDownloadDir().canonicalFile
+        if (!inJetFolder) {
+            val scannedPaths = currentCachedLibraryItems().mapNotNull { item ->
+                runCatching { File(item.filePath).canonicalPath }.getOrNull()
+            }.toHashSet()
+            require(source.canonicalPath in scannedPaths) { "File is not in the Library. Refresh Library and try again." }
+        }
         val newName = if (pending.action == "rename") {
             val clean = (pending.newName ?: "").trim().replace(Regex("""[\\\\/:*?"<>|]"""), "_").trim('.').take(100)
             require(clean.isNotBlank()) { "Enter a valid file name" }
             val name = if (clean.contains('.')) clean else clean + "." + source.extension
-            val target = File(allowedDir, name).canonicalFile
-            require(target.parentFile == allowedDir) { "Invalid file name" }
+            // Rename stays in the file's own folder; the target used to be
+            // computed inside the JET folder, corrupting the path records
+            // of files that live anywhere else on the device.
+            val target = File(sourceDir, name).canonicalFile
+            require(target.parentFile == sourceDir) { "Invalid file name" }
             require(!target.exists() || target.canonicalPath == source.canonicalPath) { "A file with that name already exists" }
             name
         } else null
+        // Permission model: ask ONCE for All Files Access, then operate on
+        // files directly and silently — never a consent dialog per file.
+        // While the grant is missing, a file outside the JET folder triggers
+        // the one-time explanation + Settings hand-off (the stashed pending
+        // mutation resumes when the user comes back). The MediaStore route
+        // below remains for files inside the JET folder — JET's own
+        // downloads, which normally need no consent at all — and as the
+        // last-resort fallback when All Files Access is unavailable on the
+        // device.
+        val allFilesAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+        if (allFilesAccess) {
+            performDirectLibraryMutation(pending, source, sourceDir, newName)
+            return
+        }
+        if (!inJetFolder) {
+            withContext(Dispatchers.Main) { promptLibraryAllFilesAccess(pending, source, sourceDir, newName) }
+            return
+        }
+        performMediaStoreLibraryMutation(pending, skipConsentRequest, source, sourceDir, newName)
+    }
+
+    private suspend fun performMediaStoreLibraryMutation(pending: PendingLibraryMutation, skipConsentRequest: Boolean, source: File, sourceDir: File, newName: String?) {
+        val uri = pending.mediaUri ?: findLibraryMediaUri(source) ?: throw IllegalStateException("File is not indexed in MediaStore. Refresh Library and try again.")
         try {
             if (pending.action == "rename") {
                 val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
                 check(contentResolver.update(uri, values, null, null) > 0) { "MediaStore could not rename this file" }
-                val target = File(allowedDir, newName!!).canonicalFile
+                val target = File(sourceDir, newName!!).canonicalFile
                 downloadDao.getAll().firstOrNull { it.filePath == source.absolutePath }?.let { downloadDao.upsert(it.copy(filePath = target.absolutePath)) }
                 MediaScannerConnection.scanFile(applicationContext, arrayOf(target.absolutePath), null, null)
                 val items = currentCachedLibraryItems().map { if (it.filePath == source.absolutePath) it.copy(filePath = target.absolutePath, title = target.nameWithoutExtension) else it }
@@ -2018,6 +2087,89 @@ class MainActivity : AppCompatActivity() {
                 libraryMutationConsentLauncher.launch(IntentSenderRequest.Builder(consent.intentSender).build())
             }
         }
+    }
+
+    /**
+     * Delete/rename with direct file operations — the normal route once
+     * All Files Access is held (and on API 29's legacy storage). No
+     * per-file system consent dialog is involved. MediaStore is only
+     * nudged afterwards so its index drops the old path; the library UI
+     * is updated through the same callbacks as the MediaStore route, so
+     * cards move only after the file operation actually succeeded.
+     */
+    private suspend fun performDirectLibraryMutation(pending: PendingLibraryMutation, source: File, sourceDir: File, newName: String?) {
+        // Resolve the MediaStore row BEFORE touching the file; afterwards
+        // the old path no longer resolves.
+        val mediaUri = runCatching { findLibraryMediaUri(source) }.getOrNull()
+        if (pending.action == "rename") {
+            val target = File(sourceDir, newName!!).canonicalFile
+            check(source.renameTo(target)) { "Could not rename this file" }
+            if (mediaUri != null) runCatching {
+                val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
+                contentResolver.update(mediaUri, values, null, null)
+            }
+            MediaScannerConnection.scanFile(applicationContext, arrayOf(source.absolutePath, target.absolutePath), null, null)
+            downloadDao.getAll().firstOrNull { it.filePath == source.absolutePath }?.let { downloadDao.upsert(it.copy(filePath = target.absolutePath)) }
+            val items = currentCachedLibraryItems().map { if (it.filePath == source.absolutePath) it.copy(filePath = target.absolutePath, title = target.nameWithoutExtension) else it }
+            cachedLibraryItems = items
+            runCatching { libraryCacheFile.writeText(json.encodeToString(items)) }
+            callJs("onNativeLibraryItemRenamed", listOf(source.absolutePath, target.absolutePath, target.name).joinToString(",") { JSONObject.quote(it) })
+            pendingLibraryMutation = null
+            pushScannedLibraryToWeb(force = true)
+            withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, "File renamed", Toast.LENGTH_SHORT).show() }
+        } else {
+            val thumbnailKey = (source.absolutePath + "|" + source.length() + "|" + source.lastModified()).hashCode().toUInt().toString(16)
+            check(source.delete()) { "Could not delete this file" }
+            if (mediaUri != null) runCatching { contentResolver.delete(mediaUri, null, null) }
+            MediaScannerConnection.scanFile(applicationContext, arrayOf(source.absolutePath), null, null)
+            downloadDao.getAll().firstOrNull { it.filePath == source.absolutePath }?.let { downloadDao.deleteById(it.id) }
+            val items = currentCachedLibraryItems().filterNot { it.filePath == source.absolutePath }
+            cachedLibraryItems = items
+            runCatching { libraryCacheFile.writeText(json.encodeToString(items)) }
+            runCatching { File(libraryThumbnailCacheDir, "$thumbnailKey.txt").delete() }
+            callJs("onNativeLibraryItemDeleted", JSONObject.quote(source.absolutePath))
+            pendingLibraryMutation = null
+            pushScannedLibraryToWeb(force = true)
+            withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, "File deleted", Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    /**
+     * The one-time All Files Access ask: a single explanation dialog, then
+     * this app's All Files Access settings screen. The pending mutation
+     * stays stashed; libraryAllFilesAccessLauncher resumes it after the
+     * grant. Only if the device cannot open the settings screens at all
+     * does the mutation fall back to the per-file MediaStore consent
+     * route (last resort).
+     */
+    private fun promptLibraryAllFilesAccess(pending: PendingLibraryMutation, source: File, sourceDir: File, newName: String?) {
+        pendingLibraryMutation = pending
+        AlertDialog.Builder(this)
+            .setTitle("Allow All Files Access")
+            .setMessage("To delete or rename videos and songs stored outside the JET folder, JET needs All Files Access. You grant it once — after that, delete and rename work everywhere without asking again.")
+            .setPositiveButton("Open Settings") { _, _ ->
+                val appSettings = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
+                val opened = runCatching { libraryAllFilesAccessLauncher.launch(appSettings); true }
+                    .recoverCatching { libraryAllFilesAccessLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); true }
+                    .getOrDefault(false)
+                if (!opened) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        try { performMediaStoreLibraryMutation(pending, false, source, sourceDir, newName) }
+                        catch (error: Exception) {
+                            pendingLibraryMutation = null
+                            withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, error.message ?: "File operation failed", Toast.LENGTH_LONG).show() }
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                pendingLibraryMutation = null
+                Toast.makeText(this, "File unchanged. All Files Access is needed for files outside the JET folder.", Toast.LENGTH_LONG).show()
+            }
+            .setOnCancelListener {
+                if (pendingLibraryMutation == pending) pendingLibraryMutation = null
+            }
+            .show()
     }
 
     private fun launchLibraryConsent(sender: IntentSender, pending: PendingLibraryMutation) {
@@ -4379,6 +4531,18 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 startActivity(Intent(this@MainActivity, BrowserActivity::class.java).apply {
                     putExtra(BrowserActivity.EXTRA_URL, target)
+                })
+            }
+        }
+
+        @JavascriptInterface
+        fun openInAppBrowserThemed(url: String, dark: Boolean) {
+            val target = url.trim()
+            if (target.isEmpty()) return
+            runOnUiThread {
+                startActivity(Intent(this@MainActivity, BrowserActivity::class.java).apply {
+                    putExtra(BrowserActivity.EXTRA_URL, target)
+                    putExtra(BrowserActivity.EXTRA_DARK_THEME, dark)
                 })
             }
         }

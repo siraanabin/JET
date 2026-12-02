@@ -102,10 +102,25 @@
     .tabular-nums { font-variant-numeric: tabular-nums; }
     /* ================= Home quick-site tab bar =================
        Same text-tab language as the Library tabs (muted labels, accent
-       underline on the active tab), pinned to the very top of Home. */
+       underline on the active tab), pinned to the very top of Home and
+       sticky: it stays fixed at the top while Home content scrolls
+       under it. */
     .home-tabbar {
+      position: sticky; top: 0; z-index: 30;
       margin: -16px -16px 0; padding: 4px 12px 0;
       background-color: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
+    }
+    /* Cover the scroll container's top-padding strip above the stuck
+       bar so scrolled Home content never peeks through over it
+       (same trick as .lib-header::before). */
+    .home-tabbar::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: -17px;
+      height: 17px;
+      background-color: var(--bg-surface);
     }
     .home-tabs { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
     .home-tab {
@@ -2134,7 +2149,11 @@
       function openSiteInBrowser(url) {
         if (!url) return;
         closeShortcutMoreMenu();
-        if (window.JetAndroid && typeof window.JetAndroid.openInAppBrowser === 'function') {
+        if (window.JetAndroid && typeof window.JetAndroid.openInAppBrowserThemed === 'function') {
+          // Pass the app's current light/dark state so the browser chrome
+          // and the web page itself follow the app theme.
+          window.JetAndroid.openInAppBrowserThemed(url, document.documentElement.classList.contains('dark'));
+        } else if (window.JetAndroid && typeof window.JetAndroid.openInAppBrowser === 'function') {
           window.JetAndroid.openInAppBrowser(url);
         } else {
           openSiteShortcut(url);
@@ -2259,6 +2278,15 @@
         updatePasteButtonState();
         scheduleMediaInfoPrefetch(url);
         openFormatModal(url);
+      };
+
+      // The in-app browser's SEARCH tab hands control back here: land on
+      // Home with the SEARCH tab active and the URL input focused.
+      window.onNativeBrowserSearchRequested = function () {
+        switchScreen('home');
+        const searchTab = document.getElementById('shortcut-search');
+        if (searchTab) activateHomeTab(searchTab, false);
+        else focusUrlInput();
       };
 
       function applyMediaInfoPayload(info) {
@@ -3461,6 +3489,18 @@
         libSyncSelectionDom();
         libUpdateSelectBar();
       }
+      // Long-press entry: same as libEnterSelectMode(false) but with the
+      // pressed item already selected (it becomes badge "1").
+      function libEnterSelectModeWithItem(item) {
+        const path = (item && item.filePath) || '';
+        if (!path) return;
+        libCloseMenu();
+        libSelectMode = true;
+        libSelectedPaths = new Set([path]);
+        renderLibrary();
+        libSyncSelectionDom();
+        libUpdateSelectBar();
+      }
       function libExitSelectMode() {
         const wasActive = libSelectMode || libSelectedPaths.size > 0;
         libSelectMode = false;
@@ -3777,7 +3817,50 @@
       (function initLibraryUi() {
         const container = $('library-items-container');
         if (container) {
+          // Long-press a media card (~450ms, finger kept still) to enter
+          // selection mode with that item selected. Album cards are not
+          // armed: their long-press keeps the normal tap navigation.
+          let libLongPressTimer = null;
+          let libLongPressStart = null;
+          let libSuppressClickUntil = 0;
+          const libClearLongPress = () => {
+            if (libLongPressTimer) { clearTimeout(libLongPressTimer); libLongPressTimer = null; }
+            libLongPressStart = null;
+          };
+          container.addEventListener('pointerdown', (e) => {
+            libClearLongPress();
+            if (libSelectMode) return;
+            if (e.button !== undefined && e.button > 0) return;
+            const card = e.target.closest('[data-lib-card]');
+            if (!card || !container.contains(card)) return;
+            libLongPressStart = { x: e.clientX, y: e.clientY };
+            libLongPressTimer = setTimeout(() => {
+              libLongPressTimer = null;
+              const path = card.dataset.filePath || '';
+              const item = (state.library || []).find((entry) => entry.filePath === path)
+                || (Array.isArray(state.libraryScanBuffer) ? state.libraryScanBuffer.find((entry) => entry.filePath === path) : null);
+              if (!item) return;
+              libSuppressClickUntil = Date.now() + 700;
+              try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
+              libEnterSelectModeWithItem(item);
+            }, 450);
+          });
+          container.addEventListener('pointermove', (e) => {
+            if (!libLongPressStart) return;
+            if (Math.abs(e.clientX - libLongPressStart.x) > 10 || Math.abs(e.clientY - libLongPressStart.y) > 10) libClearLongPress();
+          }, { passive: true });
+          container.addEventListener('pointerup', libClearLongPress);
+          container.addEventListener('pointercancel', libClearLongPress);
+          const libScroller = document.getElementById('scroll-container');
+          if (libScroller) libScroller.addEventListener('scroll', libClearLongPress, { passive: true });
+          container.addEventListener('contextmenu', (e) => {
+            const card = e.target.closest('[data-lib-card]');
+            if (card && container.contains(card)) e.preventDefault();
+          });
           container.addEventListener('click', (e) => {
+            // Swallow the click that follows a long-press so the player
+            // modal does not open right after selection starts.
+            if (Date.now() < libSuppressClickUntil) { libSuppressClickUntil = 0; return; }
             const albumCard = e.target.closest('[data-lib-album]');
             if (albumCard && container.contains(albumCard)) {
               state.libAlbum = albumCard.dataset.libAlbum;
