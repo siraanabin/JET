@@ -41,6 +41,33 @@ class PlayerPlaybackService : MediaSessionService() {
         const val EXTRA_START_POSITION = "background_audio_start_position_ms"
         const val EXTRA_PLAY_WHEN_READY = "background_audio_play_when_ready"
 
+        // ---- Background-play sessions (watch-page headphone) ----
+        // While a session is armed the service owns a quiet media
+        // notification even when it has no media item (the page
+        // video is the player then). BEGIN/END arm and tear down
+        // the session; HANDBACK stops the handed-off stream but
+        // keeps the session; TOGGLE comes from the notification's
+        // play/pause button (routed to the page via
+        // ACTION_BG_TOGGLE_REQUEST when the service has no media);
+        // PAGE_STATE reports the page's playing state back so the
+        // notification icon stays truthful; SESSION_ENDED tells
+        // MainActivity the session died here (notification Stop).
+        const val EXTRA_BG_SESSION = "bg_session_queue"
+        const val ACTION_BG_SESSION_BEGIN = "com.jet.downloader.action.BG_SESSION_BEGIN"
+        const val ACTION_BG_SESSION_END = "com.jet.downloader.action.BG_SESSION_END"
+        const val ACTION_BG_TOGGLE = "com.jet.downloader.action.BG_TOGGLE"
+        const val ACTION_BG_HANDBACK = "com.jet.downloader.action.BG_HANDBACK"
+        const val ACTION_BG_PAGE_STATE = "com.jet.downloader.action.BG_PAGE_STATE"
+        const val ACTION_BG_TOGGLE_REQUEST = "com.jet.downloader.action.BG_TOGGLE_REQUEST"
+        const val ACTION_BG_SESSION_ENDED = "com.jet.downloader.action.BG_SESSION_ENDED"
+
+        /** Position/state of the handed-off stream, for hand-back. */
+        fun bgHandbackState(): Pair<Long, Boolean>? {
+            val exo = activeInstance?.player ?: return null
+            if (exo.currentMediaItem == null) return null
+            return exo.currentPosition.coerceAtLeast(0L) to exo.playWhenReady
+        }
+
         data class VideoHandoff(val positionMs: Long, val wasPlaying: Boolean)
 
         @Volatile private var activeInstance: PlayerPlaybackService? = null
@@ -73,6 +100,11 @@ class PlayerPlaybackService : MediaSessionService() {
 
     private var player: ExoPlayer? = null
     private var backgroundVideoMode = false
+    // Background-play session state (see the ACTION_BG_* constants).
+    private var bgSessionActive = false
+    private var bgPageUrl: String = ""
+    private var bgTitle: String = ""
+    private var bgPagePlaying: Boolean = true
     private var session: MediaSession? = null
     private var initializationFailed = false
     private var activeVideoFile: File? = null
@@ -112,10 +144,17 @@ class PlayerPlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             persistCurrentPosition()
             if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                // The track/queue ended with nothing following: playback is
-                // fully stopped (not merely paused), so the notification must
-                // be removed instead of lingering in a paused state.
-                removeMediaNotification()
+                if (bgSessionActive) {
+                    // A background-play session outlives its stream:
+                    // the notification stays for the whole ON
+                    // session and only Stop / toggle-off ends it.
+                    updateMediaNotification()
+                } else {
+                    // The track/queue ended with nothing following: playback is
+                    // fully stopped (not merely paused), so the notification must
+                    // be removed instead of lingering in a paused state.
+                    removeMediaNotification()
+                }
             } else {
                 updateMediaNotification()
             }
@@ -199,8 +238,61 @@ class PlayerPlaybackService : MediaSessionService() {
                     timerHandler.removeCallbacks(sleepTimer)
                     setQueue(
                         intent.getStringExtra(EXTRA_QUEUE_JSON).orEmpty(),
-                        intent.getStringExtra(EXTRA_SELECTED_PATH).orEmpty()
+                        intent.getStringExtra(EXTRA_SELECTED_PATH).orEmpty(),
+                        intent.getLongExtra(EXTRA_START_POSITION, 0L).coerceAtLeast(0L),
+                        intent.getBooleanExtra(EXTRA_PLAY_WHEN_READY, true),
+                        intent.getBooleanExtra(EXTRA_BG_SESSION, false),
+                        intent.getStringExtra(EXTRA_TITLE).orEmpty()
                     )
+                }
+
+                ACTION_BG_SESSION_BEGIN -> {
+                    // Arm (or re-arm for a new video): the session
+                    // notification appears immediately, even though
+                    // the page video is still the player.
+                    bgSessionActive = true
+                    bgPageUrl = intent.getStringExtra(EXTRA_PATH).orEmpty()
+                    bgTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+                    bgPagePlaying = intent.getBooleanExtra(EXTRA_PLAY_WHEN_READY, true)
+                    updateMediaNotification()
+                }
+
+                ACTION_BG_SESSION_END -> {
+                    bgSessionActive = false
+                    bgPageUrl = ""
+                    bgTitle = ""
+                    if (player?.currentMediaItem == null) {
+                        removeMediaNotification()
+                        stopSelf(startId)
+                        return START_NOT_STICKY
+                    }
+                    updateMediaNotification()
+                }
+
+                ACTION_BG_HANDBACK -> {
+                    // Hand-back (or re-arm while backgrounded): stop
+                    // the handed-off stream but keep the session and
+                    // its notification alive.
+                    runCatching { player?.stop() }
+                    runCatching { player?.clearMediaItems() }
+                    updateMediaNotification()
+                }
+
+                ACTION_BG_TOGGLE -> {
+                    if (bgSessionActive && player?.currentMediaItem == null) {
+                        // The page owns playback right now: forward
+                        // the toggle to MainActivity, which drives
+                        // the page video and reports the new state
+                        // back via ACTION_BG_PAGE_STATE.
+                        broadcastToActivity(ACTION_BG_TOGGLE_REQUEST)
+                    } else {
+                        toggleBackgroundPlayback()
+                    }
+                }
+
+                ACTION_BG_PAGE_STATE -> {
+                    bgPagePlaying = intent.getBooleanExtra(EXTRA_PLAY_WHEN_READY, bgPagePlaying)
+                    updateMediaNotification()
                 }
 
                 else -> {
@@ -273,12 +365,28 @@ class PlayerPlaybackService : MediaSessionService() {
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
+            val existing = manager.getNotificationChannel(NOTIFICATION_CHANNEL_ID)
+            if (existing != null && existing.importance != NotificationManager.IMPORTANCE_LOW) {
+                // The playback notification must be QUIET: it sits
+                // in the notification bar and never pops up as a
+                // heads-up alert. Android ignores importance changes
+                // on an already-created channel, so an install whose
+                // channel exists at any other importance is migrated
+                // by deleting the channel and recreating it at
+                // IMPORTANCE_LOW (this also resets any user
+                // per-channel tweaks for this channel only).
+                manager.deleteNotificationChannel(NOTIFICATION_CHANNEL_ID)
+            }
             if (manager.getNotificationChannel(NOTIFICATION_CHANNEL_ID) == null) {
                 val channel = NotificationChannel(
                     NOTIFICATION_CHANNEL_ID,
                     "Background playback",
                     NotificationManager.IMPORTANCE_LOW
-                ).apply { setShowBadge(false) }
+                ).apply {
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                }
                 manager.createNotificationChannel(channel)
             }
         }
@@ -286,6 +394,54 @@ class PlayerPlaybackService : MediaSessionService() {
 
     private fun buildMediaNotification(): Notification {
         val exo = player
+        if (bgSessionActive && exo?.currentMediaItem == null) {
+            // Background-play session with the PAGE as the player:
+            // the notification exists for the whole ON session.
+            // Play/Pause routes to the page (ACTION_BG_TOGGLE is
+            // forwarded to MainActivity); Stop ends the session.
+            val sessionToggleIntent = PendingIntent.getService(
+                this,
+                3,
+                Intent(this, PlayerPlaybackService::class.java).setAction(ACTION_BG_TOGGLE),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val sessionStopIntent = PendingIntent.getService(
+                this,
+                2,
+                Intent(this, PlayerPlaybackService::class.java).setAction(ACTION_STOP_PLAYBACK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val sessionContentIntent = PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(
+                    if (bgPagePlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+                )
+                .setContentTitle(bgTitle.ifBlank { "YouTube" })
+                .setContentText("Background play on")
+                .setSubText("Background play on")
+                .setContentIntent(sessionContentIntent)
+                .setOngoing(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .addAction(
+                    if (bgPagePlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    if (bgPagePlaying) "Pause" else "Play",
+                    sessionToggleIntent
+                )
+                .addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    "Stop",
+                    sessionStopIntent
+                )
+                .build()
+        }
         val title = activeVideoTitle.ifBlank {
             exo?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: "JET Background Play"
         }
@@ -375,14 +531,23 @@ class PlayerPlaybackService : MediaSessionService() {
         // and background video playback. Previously music mode skipped updates,
         // so the notification could disappear or show stale paused controls.
         val hasActiveMedia = player?.currentMediaItem != null
-        if (!hasActiveMedia) {
+        if (!hasActiveMedia && !bgSessionActive) {
             runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID) }
             return
         }
+        // With an armed background-play session and no media item,
+        // buildMediaNotification() returns the session notification
+        // — it must be posted, not cancelled, so pausing (on the
+        // page or in the service) never makes it disappear.
         runCatching {
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, buildMediaNotification())
         }.onFailure { Log.w("JET-MusicService", "Could not refresh playback notification", it) }
+    }
+
+    /** Package-scoped broadcast back to MainActivity. */
+    private fun broadcastToActivity(action: String) {
+        runCatching { sendBroadcast(Intent(action).setPackage(packageName)) }
     }
 
     private fun toggleBackgroundPlayback() {
@@ -393,6 +558,10 @@ class PlayerPlaybackService : MediaSessionService() {
     }
 
     private fun stopBackgroundPlayback(startId: Int) {
+        val hadBgSession = bgSessionActive
+        bgSessionActive = false
+        bgPageUrl = ""
+        bgTitle = ""
         timerHandler.removeCallbacksAndMessages(null)
         persistCurrentPosition()
         runCatching { player?.pause() }
@@ -405,6 +574,7 @@ class PlayerPlaybackService : MediaSessionService() {
         abandonMusicAudioFocus()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
+        if (hadBgSession) broadcastToActivity(ACTION_BG_SESSION_ENDED)
     }
 
     private fun persistCurrentPosition() {
@@ -421,6 +591,10 @@ class PlayerPlaybackService : MediaSessionService() {
     }
 
     private fun stopPlaybackForVideoHandoff() {
+        val hadBgSession = bgSessionActive
+        bgSessionActive = false
+        bgPageUrl = ""
+        bgTitle = ""
         timerHandler.removeCallbacksAndMessages(null)
         persistCurrentPosition()
         runCatching { player?.pause() }
@@ -433,11 +607,29 @@ class PlayerPlaybackService : MediaSessionService() {
         abandonMusicAudioFocus()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+        if (hadBgSession) broadcastToActivity(ACTION_BG_SESSION_ENDED)
     }
 
-    private fun setQueue(payload: String, selectedPath: String) {
+    private fun setQueue(
+        payload: String,
+        selectedPath: String,
+        startPositionMs: Long = 0L,
+        playWhenReady: Boolean = true,
+        bgSession: Boolean = false,
+        bgQueueTitle: String = ""
+    ) {
         try {
             backgroundVideoMode = false
+            // A queue either belongs to an armed background-play
+            // session (the hand-off stream) or replaces session
+            // content entirely (normal Library playback).
+            bgSessionActive = bgSession
+            if (bgSession) {
+                if (bgQueueTitle.isNotBlank()) bgTitle = bgQueueTitle
+            } else {
+                bgPageUrl = ""
+                bgTitle = ""
+            }
             timerHandler.removeCallbacks(positionTicker)
             val items = ArrayList<MediaItem>()
             var selectedIndex = 0
@@ -450,8 +642,9 @@ class PlayerPlaybackService : MediaSessionService() {
                         val path = row.optString("path")
                         if (path.isBlank()) continue
                         // A queue row is either a local file or a
-                        // remote stream URL (listen mode hands the
-                        // service a resolved audio stream URL).
+                        // remote stream URL (the background-play
+                        // hand-off hands the service a resolved
+                        // audio stream URL).
                         val remote = isRemoteStream(path)
                         val file = if (remote) null else File(path)
                         if (!remote && file?.isFile != true) continue
@@ -490,9 +683,16 @@ class PlayerPlaybackService : MediaSessionService() {
             }
 
             requestMusicAudioFocus()
-            exo.setMediaItems(items, selectedIndex.coerceIn(items.indices), 0L)
+            exo.setMediaItems(
+                items,
+                selectedIndex.coerceIn(items.indices),
+                startPositionMs.coerceAtLeast(0L)
+            )
             exo.prepare()
-            exo.play()
+            // Hand-off honours the page's state: playing continues
+            // playing, paused loads paused. Normal queues default
+            // to playing, exactly as before.
+            exo.playWhenReady = playWhenReady
             updateMediaNotification()
             timerHandler.removeCallbacks(positionTicker)
             timerHandler.post(positionTicker)

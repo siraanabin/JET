@@ -430,18 +430,77 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       if (t.slice(-10) === ' - YouTube') t = t.slice(0, -10);
       return t.trim();
     }
+    // Headphone = BACKGROUND-PLAY TOGGLE. ON: nothing about the
+    // page changes — the video keeps playing in the pane as usual;
+    // native arms a session so that leaving the pane (or the app)
+    // hands the audio to the music service, and coming back hands
+    // it back to the page. OFF tears the session down. The bridge
+    // is the source of truth on (re)install: bgIsArmed re-lights
+    // the button after a full page reload inside an armed session.
+    var bgOn = false;
+    var bgVideoId = null;
+    function syncBgButton() {
+      var b = document.getElementById('jet-watch-audio');
+      if (!b) return;
+      if (bgOn) {
+        b.style.background = ACCENT;
+        b.style.color = '#fff';
+      } else {
+        b.style.background = 'rgba(128,128,128,0.18)';
+        b.style.color = '#888';
+      }
+    }
+    function armBg() {
+      bgOn = true;
+      bgVideoId = videoIdFromHref(location.href);
+      syncBgButton();
+      try {
+        if (window.JetBrowserDl && window.JetBrowserDl.bgArm) window.JetBrowserDl.bgArm(location.href, watchPageTitle());
+      } catch (e) {}
+      toastMsg('Background play on');
+    }
+    function disarmBg(notifyNative) {
+      bgOn = false;
+      syncBgButton();
+      if (notifyNative === false) return;
+      try {
+        if (window.JetBrowserDl && window.JetBrowserDl.bgDisarm) window.JetBrowserDl.bgDisarm();
+      } catch (e) {}
+      toastMsg('Background play off');
+    }
+    // Native ends the session from outside the page (notification
+    // Stop): reset the button without calling back into native.
+    window.__jetBgSync = function (on) {
+      if (!on) { bgOn = false; bgVideoId = null; syncBgButton(); }
+    };
+    function bgFollowVideo() {
+      // SPA navigation to a different video while armed: the
+      // session follows the new video (native re-arms its URL /
+      // title; any background stream for the old video stops).
+      if (!bgOn) return;
+      var vid = videoIdFromHref(location.href);
+      if (vid && bgVideoId && vid !== bgVideoId) {
+        bgVideoId = vid;
+        try {
+          if (window.JetBrowserDl && window.JetBrowserDl.bgRearm) window.JetBrowserDl.bgRearm(location.href, watchPageTitle());
+        } catch (e) {}
+      }
+      syncBgButton();
+    }
     function wireListenClick(el) {
-      // Headphone = LISTEN: pause the page's video (so the two
-      // never play together) and hand the watch URL to the native
-      // music service via the listen bridge, which resolves the
-      // best audio stream and plays it in the background. Older
-      // builds without the bridge fall back to the audio sheet.
       el.addEventListener('click', function (ev) {
         stopEvent(ev);
         try {
+          if (!window.JetBrowserDl) return;
+          if (window.JetBrowserDl.bgArm) {
+            if (bgOn) disarmBg(true); else armBg();
+            return;
+          }
+          // Older native without the toggle bridge: previous
+          // listen behaviour (pause the page video, hand the URL
+          // to the music service / audio sheet).
           var v = document.querySelector('#movie_player video, video');
           if (v) { try { v.pause(); } catch (e) {} }
-          if (!window.JetBrowserDl) return;
           if (window.JetBrowserDl.listen) window.JetBrowserDl.listen(location.href, watchPageTitle());
           else if (window.JetBrowserDl.downloadAudio) window.JetBrowserDl.downloadAudio(location.href);
           else window.JetBrowserDl.download(location.href);
@@ -724,6 +783,17 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         }
         var pb = playerBottomEdge();
         var checksOn = rectChecksActive(pb);
+        if (!existing) {
+          // Fresh row on this document: if native still holds an
+          // armed background-play session for this video (page was
+          // reloaded mid-session), light the headphone back up.
+          try {
+            if (window.JetBrowserDl && window.JetBrowserDl.bgIsArmed && window.JetBrowserDl.bgIsArmed(location.href)) {
+              bgOn = true;
+              bgVideoId = videoIdFromHref(location.href);
+            }
+          } catch (e) {}
+        }
         if (existing) {
           // Self-heal: a YouTube re-render (or an older build) can
           // leave the row stranded above the player or inside the
@@ -747,13 +817,14 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
             var boundary = findMetaBoundary(pb, checksOn);
             if (boundary && !(existing.parentNode === boundary.section && existing.nextElementSibling === boundary.child)) bad = true;
           }
-          if (!bad) return;
+          if (!bad) { bgFollowVideo(); return; }
           if (existing.parentNode) existing.parentNode.removeChild(existing);
         }
         // SnapTube-style: an in-flow row between the title block
         // and the channel/actions block, scrolling with the page.
         // If no safe anchor exists yet, the next pass retries.
         if (!placeWatchRow(makeWatchRow(), pb, checksOn)) return;
+        bgFollowVideo();
       } catch (e) {}
     }
     function hidePivotBar() {
@@ -791,7 +862,61 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         }
       } catch (e) {}
     }
-    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); decorateItems(); decorateWatch(); syncItemButtonVisibility(); }
+    // YouTube home feed: hide the topic filter chip bar (All /
+    // News / Music / ...). Measured on the real page: the bar is
+    // ytm-feed-filter-chip-bar-renderer, position:fixed under the
+    // 48px topbar, 48px tall — and the feed reserves exactly 50px
+    // of in-flow space for it (the first item sits at 98 = 48
+    // topbar + 50 reserved). Hiding the bar alone leaves that as a
+    // blank gap, so the page container is pulled up by the same
+    // 50px; the first item then lands flush under the topbar.
+    // Scoped to browse pages ('/' and /feed/...): watch pages run
+    // their own header rules and search results carry no chip bar
+    // in the current build (verified on the real /results page).
+    var FEED_CHIPS_CSS = 'ytm-feed-filter-chip-bar-renderer{display:none !important} .page-container{margin-top:-50px !important}';
+    var FEED_CHIPS_CSS_NO_BAR = 'ytm-feed-filter-chip-bar-renderer{display:none !important}';
+    function syncFeedChips() {
+      try {
+        if (isMusic()) { removeStyle('jet-feed-chips-style'); return; }
+        var onBrowse = location.pathname === '/' || location.pathname.indexOf('/feed/') === 0;
+        if (!onBrowse) { removeStyle('jet-feed-chips-style'); return; }
+        // The -50px compensation is only correct while the chip
+        // bar (and its in-flow reservation) is actually in the
+        // DOM; on layouts without the bar it would tuck the first
+        // item under the topbar. Passes re-run as the SPA renders,
+        // so the full rule lands as soon as the bar appears.
+        var hasBar = !!document.querySelector('ytm-feed-filter-chip-bar-renderer');
+        assertStyle('jet-feed-chips-style', hasBar ? FEED_CHIPS_CSS : FEED_CHIPS_CSS_NO_BAR);
+      } catch (e) {}
+    }
+    // YT Music: hide the site's own top bar (menu / Music logo /
+    // search / Sign in / more) on EVERY page so content starts at
+    // the very top. The bar is position:fixed, 64px, and the app
+    // shell reserves its height through the --ytmusic-nav-bar-
+    // height custom property — zeroing it alongside the hide is
+    // what removes the leftover gap (measured on the real page:
+    // first shelf top 160 -> 96, flush at the top).
+    var MUSIC_NAV_CSS = 'ytmusic-nav-bar{display:none !important} ytmusic-app{--ytmusic-nav-bar-height:0px !important}';
+    function syncMusicNav() {
+      try {
+        if (isMusic()) assertStyle('jet-music-nav-style', MUSIC_NAV_CSS);
+        else removeStyle('jet-music-nav-style');
+      } catch (e) {}
+    }
+    function assertStyle(id, css) {
+      var existing = document.getElementById(id);
+      if (existing && existing.textContent === css) return;
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      var st = document.createElement('style');
+      st.id = id;
+      st.textContent = css;
+      (document.head || document.documentElement).appendChild(st);
+    }
+    function removeStyle(id) {
+      var existing = document.getElementById(id);
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    }
+    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); syncFeedChips(); syncMusicNav(); decorateItems(); decorateWatch(); syncItemButtonVisibility(); }
     var pending = false;
     function schedule() {
       if (pending) return;
@@ -960,8 +1085,34 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var pendingSharedUrl: String? = null
     private var pendingAudioHint: Boolean = false
-    private var pendingListen: Boolean = false
-    private var pendingListenTitle: String = ""
+
+    // ---- Background-play sessions (watch-page headphone toggle) ----
+    // Armed from a browser pane: while the user stays on the pane
+    // the page video is the player and nothing changes; leaving the
+    // pane (or the app) hands the audio to PlayerPlaybackService at
+    // the page's position, returning hands it back. The service
+    // owns the (quiet) media notification for the whole session and
+    // reports notification Stop / on-pane toggle requests back here
+    // through bgSessionReceiver.
+    private class BgPlaySession(val paneIndex: Int, var pageUrl: String, var title: String) {
+        /** The service currently owns playback (hand-off done). */
+        var serviceActive: Boolean = false
+        /** A hand-off capture/resolve is in flight. */
+        var handoffInFlight: Boolean = false
+        /** Last known page-video playing state (notification icon). */
+        var pagePlaying: Boolean = true
+    }
+
+    private var bgPlaySession: BgPlaySession? = null
+    private var bgReceiverRegistered: Boolean = false
+    private val bgSessionReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                PlayerPlaybackService.ACTION_BG_TOGGLE_REQUEST -> handleBgToggleRequest()
+                PlayerPlaybackService.ACTION_BG_SESSION_ENDED -> onBgSessionEndedFromService()
+            }
+        }
+    }
 
     // ---- SnapTube-style in-app pager + shared native chrome ----
     // Layout (top to bottom): native tab bar / progress bar / pager /
@@ -1615,31 +1766,15 @@ class MainActivity : AppCompatActivity() {
                 syncDataStorePreferencesToWeb()
                 notifyEngineState()
                 pendingSharedUrl?.let { shared ->
-                    // Audio hint / listen flags (browser pane buttons)
-                    // ride with the pending URL: set the flags before
+                    // The audio-hint flag (browser pane buttons)
+                    // rides with the pending URL: set the flag before
                     // the hand-off fires, exactly as in
                     // deliverBrowserDownload.
                     webView.evaluateJavascript(
                         "window.__jetAudioHint = " + if (pendingAudioHint) "true" else "false",
                         null
                     )
-                    webView.evaluateJavascript(
-                        "window.__jetListen = " + if (pendingListen) "true" else "false",
-                        null
-                    )
-                    if (pendingListen) {
-                        webView.evaluateJavascript(
-                            "window.__jetListenUrl = " + JSONObject.quote(shared),
-                            null
-                        )
-                        webView.evaluateJavascript(
-                            "window.__jetListenTitle = " + JSONObject.quote(pendingListenTitle),
-                            null
-                        )
-                    }
                     pendingAudioHint = false
-                    pendingListen = false
-                    pendingListenTitle = ""
                     callJs("onNativeSharedUrl", JSONObject.quote(shared))
                     pendingSharedUrl = null
                 }
@@ -1672,6 +1807,18 @@ class MainActivity : AppCompatActivity() {
         webView.loadDataWithBaseURL("file:///android_asset/", html.replaceFirst("<head>", "<head>$bootstrap"), "text/html", "UTF-8", null)
         scheduleSilentEngineAutoUpdate()
         registerMediaStoreObserver()
+        if (!bgReceiverRegistered) {
+            ContextCompat.registerReceiver(
+                this,
+                bgSessionReceiver,
+                android.content.IntentFilter().apply {
+                    addAction(PlayerPlaybackService.ACTION_BG_TOGGLE_REQUEST)
+                    addAction(PlayerPlaybackService.ACTION_BG_SESSION_ENDED)
+                },
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            bgReceiverRegistered = true
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -1822,66 +1969,18 @@ class MainActivity : AppCompatActivity() {
             val rows=buildAudioQueue(selected,title)
             val payload=JSONArray().apply{rows.forEach{(p,t)->put(JSONObject().put("path",p).put("title",t))}}.toString()
             withContext(Dispatchers.Main) {
+                // Local playback takes over the service: any armed
+                // background-play session ends (its service flag is
+                // cleared first; the SET_QUEUE below then replaces
+                // the content in order).
+                if (bgPlaySession != null) {
+                    bgPlaySession = null
+                    sendBgServiceIntent(PlayerPlaybackService.ACTION_BG_SESSION_END)
+                }
                 musicSourceLabel=source.ifBlank{"Library"}
                 val intent=Intent(this@MainActivity,PlayerPlaybackService::class.java).apply{action=PlayerPlaybackService.ACTION_SET_QUEUE;putExtra(PlayerPlaybackService.EXTRA_QUEUE_JSON,payload);putExtra(PlayerPlaybackService.EXTRA_SELECTED_PATH,selected.absolutePath);putExtra(PlayerPlaybackService.EXTRA_SOURCE,musicSourceLabel)}
                 try{ContextCompat.startForegroundService(this@MainActivity,intent);connectMusicController()}
                 catch(e:Exception){Log.e("JET-Music","Service start failed",e);callJs("onNativeMusicError",JSONObject.quote(e.message?:"Unable to start audio playback"))}
-            }
-        }
-    }
-    /**
-     * Listen mode (browser pane's headphone button): resolve the
-     * page's best audio stream exactly the way the audio download
-     * flow does (NewPipe StreamInfo, best m4a stream), then play
-     * that direct URL through the SAME music service queue as local
-     * playback — foreground media service, notification, and every
-     * onNativeMusic* callback included. Single track: the queue is
-     * replaced, mirroring playAudio from the Library. Any failure
-     * surfaces a toast and re-opens the normal format sheet for the
-     * URL, so the user is never left with silence.
-     */
-    private fun startStreamPlayback(pageUrl:String, title:String, source:String) {
-        val target = pageUrl.trim()
-        if (!target.startsWith("http://") && !target.startsWith("https://")) return
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val info = getOrFetchStreamInfo(target)
-                val audio = info.audioStreams
-                    .filter { it.isUrl && it.format?.suffix.equals("m4a", ignoreCase = true) }
-                    .maxByOrNull { it.averageBitrate }
-                    ?: info.audioStreams
-                        .filter { it.isUrl && !it.url.isNullOrBlank() }
-                        .maxByOrNull { it.averageBitrate }
-                    ?: throw IllegalStateException("No playable audio stream found")
-                val streamUrl = audio.url ?: throw IllegalStateException("Audio stream URL missing")
-                val trackTitle = title.ifBlank {
-                    runCatching { info.name }.getOrNull().orEmpty()
-                }.ifBlank { "YouTube audio" }
-                val payload = JSONArray().apply {
-                    put(JSONObject().put("path", streamUrl).put("title", trackTitle))
-                }.toString()
-                withContext(Dispatchers.Main) {
-                    musicSourceLabel = source.ifBlank { "YouTube" }
-                    val intent = Intent(this@MainActivity, PlayerPlaybackService::class.java).apply {
-                        action = PlayerPlaybackService.ACTION_SET_QUEUE
-                        putExtra(PlayerPlaybackService.EXTRA_QUEUE_JSON, payload)
-                        putExtra(PlayerPlaybackService.EXTRA_SELECTED_PATH, streamUrl)
-                        putExtra(PlayerPlaybackService.EXTRA_SOURCE, musicSourceLabel)
-                    }
-                    try {
-                        ContextCompat.startForegroundService(this@MainActivity, intent)
-                        connectMusicController()
-                    } catch (e: Exception) {
-                        Log.e("JET-Music", "Stream service start failed", e)
-                        callJs("onNativeMusicError", JSONObject.quote(e.message ?: "Unable to start audio playback"))
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w("JET-Music", "Listen resolution failed for $target", e)
-                withContext(Dispatchers.Main) {
-                    callJs("onNativeMusicError", JSONObject.quote("Could not play this audio — pick a format instead"))
-                    callJs("onNativeSharedUrl", JSONObject.quote(target))
-                }
             }
         }
     }
@@ -1894,9 +1993,9 @@ class MainActivity : AppCompatActivity() {
         if (path.isNotBlank() && path != requestedMusicArtworkPath) {
             requestedMusicArtworkPath = path
             lifecycleScope.launch(Dispatchers.IO) {
-                // Remote stream items (listen mode) have no local
-                // file to read artwork from; the player UI falls
-                // back to its placeholder.
+                // Remote stream items (background-play hand-off)
+                // have no local file to read artwork from; the
+                // player UI falls back to its placeholder.
                 val artwork = if (path.startsWith("http://") || path.startsWith("https://")) ""
                     else audioThumbnailFromDiskCache(File(path))
                 withContext(Dispatchers.Main) {
@@ -1924,6 +2023,15 @@ class MainActivity : AppCompatActivity() {
     private fun pushMusicQueueToWeb(){callJs("onNativeMusicQueueChanged",buildMusicQueueJson())}
     private fun applyMusicSleepTimer(minutes:Int){val i=Intent(this,PlayerPlaybackService::class.java).apply{action=PlayerPlaybackService.ACTION_SLEEP_TIMER;putExtra(PlayerPlaybackService.EXTRA_SLEEP_TIMER_MINUTES,minutes.coerceIn(0,240))};runCatching{ContextCompat.startForegroundService(this,i)}.onFailure{Log.w("JET-Music","Sleep timer update failed",it)}}
     override fun onPause() {
+        // Background play: the app is leaving the foreground with
+        // a session armed — hand the audio off BEFORE the pane
+        // WebViews are paused, while the capture JS still runs.
+        // (Finishing is excluded: a deliberate exit tears down
+        // through onDestroy instead.)
+        if (!isFinishing) {
+            val session = bgPlaySession
+            if (session != null && !session.serviceActive) beginBgHandOff()
+        }
         for (pane in browserPanes) pane?.onPause()
         super.onPause()
     }
@@ -1937,6 +2045,8 @@ class MainActivity : AppCompatActivity() {
         }
         mediaRefreshHandler.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(videoPlaybackStartedReceiver) }
+        if (bgReceiverRegistered) runCatching { unregisterReceiver(bgSessionReceiver) }
+        bgReceiverRegistered = false
         if (musicVolumeReceiverRegistered) runCatching { unregisterReceiver(musicVolumeReceiver) }
         musicVolumeReceiverRegistered = false
         musicProgressHandler.removeCallbacksAndMessages(null)
@@ -2128,6 +2238,16 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         for (pane in browserPanes) pane?.onResume()
+        // Background play: returning to the armed pane while the
+        // service owns playback hands it back to the page; coming
+        // back before a hand-off landed cancels it instead.
+        bgPlaySession?.let { session ->
+            if (session.serviceActive && pagerPage == session.paneIndex) {
+                beginBgHandBack()
+            } else if (session.handoffInFlight && !session.serviceActive) {
+                session.handoffInFlight = false
+            }
+        }
         // Re-apply the selected theme to Android's native status bar
         // (time, signal, Wi-Fi and battery) whenever the app returns.
         lifecycleScope.launch {
@@ -2183,22 +2303,18 @@ class MainActivity : AppCompatActivity() {
             if (!sharedText.isNullOrEmpty()) {
                 val extracted = extractFirstUrl(sharedText) ?: sharedText
                 if (::webView.isInitialized && webView.url != null) {
-                    // A system share is never an audio-hint or listen
-                    // hand-off: clear the flags first (same batch
-                    // order as deliverBrowserDownload) so they cannot
-                    // leak in.
+                    // A system share is never an audio-hint hand-off:
+                    // clear the flag first (same batch order as
+                    // deliverBrowserDownload) so it cannot leak in.
                     webView.post {
                         if (::webView.isInitialized && !isFinishing && !isDestroyed) {
                             webView.evaluateJavascript("window.__jetAudioHint = false", null)
-                            webView.evaluateJavascript("window.__jetListen = false", null)
                         }
                     }
                     callJs("onNativeSharedUrl", JSONObject.quote(extracted))
                 } else {
                     pendingSharedUrl = extracted
                     pendingAudioHint = false
-                    pendingListen = false
-                    pendingListenTitle = ""
                 }
             }
         }
@@ -2595,6 +2711,9 @@ class MainActivity : AppCompatActivity() {
             // the bottom nav never moves as a side effect of leaving
             // or entering a pane.
             dismissKeyboardOnPaneChange(lastSettledPagerPage)
+            // Same settle point: silence the outgoing pane's page
+            // media, or run the background-play hand-off/hand-back.
+            handlePaneMediaOnSettle(lastSettledPagerPage, page)
             lastSettledPagerPage = page
         }
         if (page != 0) ensureBrowserPane(page)
@@ -2618,7 +2737,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** JS interface exposed ONLY in the browser panes' WebViews. */
-    private inner class BrowserDownloadInterface {
+    private inner class BrowserDownloadInterface(private val paneIndex: Int) {
         @JavascriptInterface
         fun download(url: String) {
             val target = url.trim()
@@ -2633,13 +2752,41 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { deliverBrowserDownload(target, audioHint = true) }
         }
 
+        /** Headphone toggle ON: arm background play for this video. */
         @JavascriptInterface
-        fun listen(url: String, title: String) {
+        fun bgArm(url: String, title: String) {
             val target = url.trim()
             if (target.isEmpty()) return
-            runOnUiThread {
-                deliverBrowserDownload(target, audioHint = false, listen = true, listenTitle = title.trim())
-            }
+            runOnUiThread { armBgPlay(paneIndex, target, title.trim()) }
+        }
+
+        /** Headphone toggle OFF: end the background-play session. */
+        @JavascriptInterface
+        fun bgDisarm() {
+            runOnUiThread { disarmBgPlay() }
+        }
+
+        /** The armed pane SPA-navigated to a different video. */
+        @JavascriptInterface
+        fun bgRearm(url: String, title: String) {
+            val target = url.trim()
+            if (target.isEmpty()) return
+            runOnUiThread { rearmBgPlay(paneIndex, target, title.trim()) }
+        }
+
+        /**
+         * Synchronous armed-state probe for the injected script
+         * (re-lights the headphone after a page reload). Reads only
+         * volatile in-memory state, so it is safe on the bridge
+         * thread.
+         */
+        @JavascriptInterface
+        fun bgIsArmed(url: String): Boolean {
+            val session = bgPlaySession ?: return false
+            if (session.paneIndex != paneIndex) return false
+            val a = youtubeVideoId(session.pageUrl)
+            val b = youtubeVideoId(url.trim())
+            return a != null && a == b
         }
     }
 
@@ -2647,29 +2794,19 @@ class MainActivity : AppCompatActivity() {
      * A download tap inside a browser pane lands exactly where a
      * system share used to: pane 0 comes forward and the UI WebView
      * receives onNativeSharedUrl (which opens the format sheet).
-     * The watch row's buttons steer that hand-off with one-shot
-     * flags, set in the same batch, flags first, so the sheet flow
-     * reads them before rendering:
-     * - audioHint (Download MP3): window.__jetAudioHint makes the
-     *   sheet preselect the first music option.
-     * - listen (headphone): window.__jetListen (+ the URL and title
-     *   it was issued for) makes the sheet flow skip the sheet and
-     *   hand the URL to the background music service instead.
-     * Plain downloads clear both flags so neither can leak into a
-     * later sheet.
+     * The watch row's Download MP3 button steers that hand-off with
+     * a one-shot flag, set in the same batch, flag first, so the
+     * sheet flow reads it before rendering: window.__jetAudioHint
+     * makes the sheet preselect the first music option. Plain
+     * downloads clear the flag so it cannot leak into a later sheet.
      */
-    private fun deliverBrowserDownload(
-        rawUrl: String,
-        audioHint: Boolean = false,
-        listen: Boolean = false,
-        listenTitle: String = ""
-    ) {
+    private fun deliverBrowserDownload(rawUrl: String, audioHint: Boolean = false) {
         val target = rawUrl.trim()
         if (target.isEmpty()) return
         val extracted = extractFirstUrl(target) ?: target
         if (::pagerView.isInitialized) pagerView.goToPage(0, animate = true)
         if (::webView.isInitialized && webView.url != null) {
-            // Flags first, hand-off second: both runnables post to
+            // Flag first, hand-off second: both runnables post to
             // the same WebView queue, so they run in this order.
             webView.post {
                 if (::webView.isInitialized && !isFinishing && !isDestroyed) {
@@ -2677,28 +2814,319 @@ class MainActivity : AppCompatActivity() {
                         "window.__jetAudioHint = " + if (audioHint) "true" else "false",
                         null
                     )
-                    webView.evaluateJavascript(
-                        "window.__jetListen = " + if (listen) "true" else "false",
-                        null
-                    )
-                    if (listen) {
-                        webView.evaluateJavascript(
-                            "window.__jetListenUrl = " + JSONObject.quote(extracted),
-                            null
-                        )
-                        webView.evaluateJavascript(
-                            "window.__jetListenTitle = " + JSONObject.quote(listenTitle),
-                            null
-                        )
-                    }
                 }
             }
             callJs("onNativeSharedUrl", JSONObject.quote(extracted))
         } else {
             pendingSharedUrl = extracted
             pendingAudioHint = audioHint
-            pendingListen = listen
-            pendingListenTitle = listenTitle
+        }
+    }
+
+    private fun youtubeVideoId(url: String): String? {
+        val match = Regex("[?&]v=([\\w-]{6,})").find(url)
+            ?: Regex("youtu\\.be/([\\w-]{6,})").find(url)
+            ?: Regex("/shorts/([\\w-]{6,})").find(url)
+        return match?.groupValues?.get(1)
+    }
+
+    // ---- Background play: arm / disarm / hand-off / hand-back ----
+
+    private val PAUSE_ALL_MEDIA_JS =
+        "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});}catch(e){}})()"
+
+    private val BG_CAPTURE_JS = """
+(function(){try{
+var v=document.querySelector('#movie_player video, ytmusic-player video, video');
+var out={url:location.href,title:'',pos:0,playing:false,found:false};
+if(v){out.found=true;out.pos=Math.round((v.currentTime||0)*1000);out.playing=!v.paused&&!v.ended;}
+var h=document.querySelector('yt-video-metadata-view-model h2, ytm-slim-video-metadata-section-renderer h2, h1');
+if(h&&h.textContent)out.title=h.textContent.trim();
+if(!out.title)out.title=document.title||'';
+return JSON.stringify(out);
+}catch(e){return JSON.stringify({found:false,pos:0,playing:false,url:location.href,title:''});}})()
+""".trimIndent()
+
+    private val BG_TOGGLE_PAGE_JS = """
+(function(){try{
+var v=document.querySelector('#movie_player video, ytmusic-player video, video');
+if(!v)return false;
+if(v.paused||v.ended){var p=null;try{p=v.play();}catch(e){} if(p&&p.catch)p.catch(function(){});return true;}
+v.pause();return false;
+}catch(e){return false;}})()
+""".trimIndent()
+
+    private fun sendBgServiceIntent(
+        action: String,
+        title: String? = null,
+        pageUrl: String? = null,
+        pagePlaying: Boolean? = null
+    ) {
+        val intent = Intent(this, PlayerPlaybackService::class.java).apply {
+            this.action = action
+            if (title != null) putExtra(PlayerPlaybackService.EXTRA_TITLE, title)
+            if (pageUrl != null) putExtra(PlayerPlaybackService.EXTRA_PATH, pageUrl)
+            if (pagePlaying != null) putExtra(PlayerPlaybackService.EXTRA_PLAY_WHEN_READY, pagePlaying)
+        }
+        runCatching { ContextCompat.startForegroundService(this, intent) }
+            .onFailure { Log.w("JET-Music", "BG service intent $action failed", it) }
+    }
+
+    private fun armBgPlay(paneIndex: Int, url: String, title: String) {
+        val existing = bgPlaySession
+        if (existing != null && existing.paneIndex == paneIndex &&
+            youtubeVideoId(existing.pageUrl) == youtubeVideoId(url)
+        ) {
+            // Same video re-armed (row re-render): refresh the title
+            // only — the session and its notification already exist.
+            if (title.isNotBlank()) existing.title = title
+            return
+        }
+        if (existing != null) disarmBgPlay()
+        val session = BgPlaySession(paneIndex, url, title)
+        bgPlaySession = session
+        sendBgServiceIntent(
+            PlayerPlaybackService.ACTION_BG_SESSION_BEGIN,
+            title = title, pageUrl = url, pagePlaying = true
+        )
+        connectMusicController()
+    }
+
+    private fun disarmBgPlay() {
+        val session = bgPlaySession ?: return
+        bgPlaySession = null
+        if (session.serviceActive || session.handoffInFlight) {
+            // The service is playing (or about to play) the stream:
+            // a full stop ends playback AND the session together.
+            // Its SESSION_ENDED broadcast then finds no local
+            // session and is ignored.
+            sendBgServiceIntent(PlayerPlaybackService.ACTION_STOP_PLAYBACK)
+        } else {
+            sendBgServiceIntent(PlayerPlaybackService.ACTION_BG_SESSION_END)
+        }
+    }
+
+    /** The armed pane navigated to a different video: follow it. */
+    private fun rearmBgPlay(paneIndex: Int, url: String, title: String) {
+        val session = bgPlaySession ?: return
+        if (session.paneIndex != paneIndex) return
+        if (youtubeVideoId(session.pageUrl) == youtubeVideoId(url)) {
+            if (title.isNotBlank()) session.title = title
+            return
+        }
+        session.pageUrl = url
+        if (title.isNotBlank()) session.title = title
+        session.pagePlaying = true
+        if (session.serviceActive) {
+            // The service is playing the OLD video's stream: stop
+            // that playback but keep the session (and notification)
+            // armed for the new video.
+            session.serviceActive = false
+            sendBgServiceIntent(PlayerPlaybackService.ACTION_BG_HANDBACK)
+        }
+        sendBgServiceIntent(
+            PlayerPlaybackService.ACTION_BG_SESSION_BEGIN,
+            title = session.title, pageUrl = url, pagePlaying = true
+        )
+    }
+
+    /** Notification Stop pressed: the service already tore down. */
+    private fun onBgSessionEndedFromService() {
+        val session = bgPlaySession ?: return
+        bgPlaySession = null
+        val wv = browserPanes.getOrNull(session.paneIndex) ?: return
+        wv.evaluateJavascript("if (window.__jetBgSync) window.__jetBgSync(false);", null)
+    }
+
+    /**
+     * Notification Play/Pause pressed while the PAGE owns playback
+     * (the service forwarded the request): toggle the page video
+     * and report the new state back so the notification icon and
+     * label stay truthful.
+     */
+    private fun handleBgToggleRequest() {
+        val session = bgPlaySession ?: return
+        if (session.serviceActive) {
+            connectMusicController()
+            musicController?.let { if (it.isPlaying) it.pause() else it.play() }
+            return
+        }
+        val wv = browserPanes.getOrNull(session.paneIndex) ?: return
+        wv.evaluateJavascript(BG_TOGGLE_PAGE_JS) { result ->
+            if (bgPlaySession === session) {
+                val playing = result == "true"
+                session.pagePlaying = playing
+                sendBgServiceIntent(
+                    PlayerPlaybackService.ACTION_BG_PAGE_STATE,
+                    pagePlaying = playing
+                )
+            }
+        }
+    }
+
+    /** Item 3: silence a browser pane's page media. */
+    private fun pauseAllPaneMedia(paneIndex: Int) {
+        val wv = browserPanes.getOrNull(paneIndex) ?: return
+        wv.evaluateJavascript(PAUSE_ALL_MEDIA_JS, null)
+    }
+
+    /**
+     * Settled pane change (Items 3 + 5): leaving a browser pane
+     * pauses its page media — unless background play is armed for
+     * that pane, in which case the hand-off runs instead. Settling
+     * back onto the armed pane while the service owns playback
+     * hands playback back to the page. No auto-resume otherwise.
+     */
+    private fun handlePaneMediaOnSettle(fromPage: Int, toPage: Int) {
+        if (fromPage in 1..3 && fromPage != toPage) {
+            val session = bgPlaySession
+            if (session != null && session.paneIndex == fromPage && !session.serviceActive) {
+                beginBgHandOff()
+            } else if (session == null || session.paneIndex != fromPage) {
+                pauseAllPaneMedia(fromPage)
+            }
+            // serviceActive for the outgoing pane: its page copy
+            // was already paused at hand-off time.
+        }
+        if (toPage in 1..3) {
+            val session = bgPlaySession
+            if (session != null && session.paneIndex == toPage && session.serviceActive) {
+                beginBgHandBack()
+            }
+        }
+    }
+
+    private fun parseBgCapture(result: String?): JSONObject? {
+        if (result.isNullOrBlank() || result == "null") return null
+        val inner = runCatching {
+            org.json.JSONTokener(result).nextValue() as? String
+        }.getOrNull() ?: return null
+        return runCatching { JSONObject(inner) }.getOrNull()
+    }
+
+    /**
+     * Hand-off: capture the page video's position/state, silence
+     * the page copy, resolve the audio stream natively and continue
+     * in the music service from the same position.
+     */
+    private fun beginBgHandOff() {
+        val session = bgPlaySession ?: return
+        if (session.serviceActive || session.handoffInFlight) return
+        val wv = browserPanes.getOrNull(session.paneIndex) ?: return
+        session.handoffInFlight = true
+        wv.evaluateJavascript(BG_CAPTURE_JS) { result ->
+            if (bgPlaySession !== session || !session.handoffInFlight) return@evaluateJavascript
+            val capture = parseBgCapture(result)
+            val posMs = capture?.optLong("pos", 0L) ?: 0L
+            val playing = capture?.optBoolean("playing", session.pagePlaying) ?: session.pagePlaying
+            val capUrl = capture?.optString("url")?.takeIf { it.isNotBlank() } ?: session.pageUrl
+            val capTitle = capture?.optString("title")?.takeIf { it.isNotBlank() } ?: session.title
+            if (youtubeVideoId(capUrl) != youtubeVideoId(session.pageUrl)) {
+                session.pageUrl = capUrl
+            }
+            session.title = capTitle
+            session.pagePlaying = playing
+            pauseAllPaneMedia(session.paneIndex)
+            startBgStreamPlayback(session, session.pageUrl, capTitle, posMs, playing)
+        }
+    }
+
+    /**
+     * Hand-back: stop the service's stream (the session and its
+     * notification stay alive), seek the page video to the
+     * service's position and resume it if it was playing.
+     */
+    private fun beginBgHandBack() {
+        val session = bgPlaySession ?: return
+        if (!session.serviceActive) return
+        session.serviceActive = false
+        val state = PlayerPlaybackService.bgHandbackState()
+        val posMs = state?.first ?: 0L
+        val wasPlaying = state?.second ?: session.pagePlaying
+        session.pagePlaying = wasPlaying
+        sendBgServiceIntent(PlayerPlaybackService.ACTION_BG_HANDBACK)
+        val wv = browserPanes.getOrNull(session.paneIndex) ?: return
+        val js = "(function(){try{var v=document.querySelector('#movie_player video, ytmusic-player video, video');if(!v)return;" +
+            "try{v.currentTime=" + (posMs / 1000.0) + ";}catch(e){}" +
+            (if (wasPlaying) "var p=null;try{p=v.play();}catch(e){} if(p&&p.catch)p.catch(function(){});"
+            else "try{v.pause();}catch(e){}") +
+            "}catch(e){}})()"
+        wv.evaluateJavascript(js, null)
+    }
+
+    /** Resolve the page's best audio stream URL (NewPipe, as downloads do). */
+    private fun resolveAudioStreamUrl(pageUrl: String): String {
+        val info = getOrFetchStreamInfo(pageUrl)
+        val audio = info.audioStreams
+            .filter { it.isUrl && it.format?.suffix.equals("m4a", ignoreCase = true) }
+            .maxByOrNull { it.averageBitrate }
+            ?: info.audioStreams
+                .filter { it.isUrl && !it.url.isNullOrBlank() }
+                .maxByOrNull { it.averageBitrate }
+            ?: throw IllegalStateException("No playable audio stream found")
+        return audio.url ?: throw IllegalStateException("Audio stream URL missing")
+    }
+
+    /**
+     * Continue the armed session's video in the music service from
+     * the captured page position. Runs the resolution on IO; if the
+     * session was disarmed / handed back / cancelled meanwhile, the
+     * start is dropped. Failures surface a toast and leave the
+     * session armed (the user can toggle off and retry).
+     */
+    private fun startBgStreamPlayback(
+        session: BgPlaySession,
+        pageUrl: String,
+        title: String,
+        startPositionMs: Long,
+        playWhenReady: Boolean
+    ) {
+        val target = pageUrl.trim()
+        if (!target.startsWith("http://") && !target.startsWith("https://")) {
+            session.handoffInFlight = false
+            return
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val streamUrl = resolveAudioStreamUrl(target)
+                val trackTitle = title.ifBlank { "YouTube audio" }
+                val payload = JSONArray().apply {
+                    put(JSONObject().put("path", streamUrl).put("title", trackTitle))
+                }.toString()
+                withContext(Dispatchers.Main) {
+                    if (bgPlaySession !== session || !session.handoffInFlight) return@withContext
+                    session.handoffInFlight = false
+                    session.serviceActive = true
+                    musicSourceLabel = "YouTube"
+                    val intent = Intent(this@MainActivity, PlayerPlaybackService::class.java).apply {
+                        action = PlayerPlaybackService.ACTION_SET_QUEUE
+                        putExtra(PlayerPlaybackService.EXTRA_QUEUE_JSON, payload)
+                        putExtra(PlayerPlaybackService.EXTRA_SELECTED_PATH, streamUrl)
+                        putExtra(PlayerPlaybackService.EXTRA_SOURCE, musicSourceLabel)
+                        putExtra(PlayerPlaybackService.EXTRA_START_POSITION, startPositionMs)
+                        putExtra(PlayerPlaybackService.EXTRA_PLAY_WHEN_READY, playWhenReady)
+                        putExtra(PlayerPlaybackService.EXTRA_BG_SESSION, true)
+                        putExtra(PlayerPlaybackService.EXTRA_TITLE, trackTitle)
+                    }
+                    try {
+                        ContextCompat.startForegroundService(this@MainActivity, intent)
+                        connectMusicController()
+                    } catch (e: Exception) {
+                        session.serviceActive = false
+                        Log.e("JET-Music", "BG stream service start failed", e)
+                        callJs("onNativeMusicError", JSONObject.quote(e.message ?: "Unable to start background playback"))
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("JET-Music", "BG stream resolution failed for $target", e)
+                withContext(Dispatchers.Main) {
+                    if (bgPlaySession === session) {
+                        session.handoffInFlight = false
+                        session.serviceActive = false
+                        callJs("onNativeMusicError", JSONObject.quote("Could not start background audio"))
+                    }
+                }
+            }
         }
     }
 
@@ -2973,7 +3401,7 @@ class MainActivity : AppCompatActivity() {
         settings.userAgentString = BROWSER_USER_AGENT
         applyBrowserTheme(wv)
 
-        wv.addJavascriptInterface(BrowserDownloadInterface(), "JetBrowserDl")
+        wv.addJavascriptInterface(BrowserDownloadInterface(paneIndex), "JetBrowserDl")
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -6251,7 +6679,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface fun playAudio(filePath:String,title:String,source:String){startMusicPlayback(filePath,title,source)}
-        @JavascriptInterface fun playAudioStream(url:String,title:String,source:String){startStreamPlayback(url,title,source)}
         @JavascriptInterface fun musicPlayPause(){runOnUiThread{connectMusicController();musicController?.let{if(it.isPlaying)it.pause() else it.play()}}}
         @JavascriptInterface fun musicSeekTo(positionMs:Long){runOnUiThread{connectMusicController();musicController?.seekTo(positionMs.coerceAtLeast(0L))}}
         @JavascriptInterface fun musicNext(){runOnUiThread{connectMusicController();musicController?.let{if(it.hasNextMediaItem())it.seekToNextMediaItem()}}}
@@ -7110,7 +7537,7 @@ private class PanePagerView(context: Context) : ViewGroup(context) {
             return
         }
         val distance = kotlin.math.abs(targetX - scrollX)
-        val duration = (240f * distance / width).toInt().coerceIn(100, 360)
+        val duration = (320f * distance / width).toInt().coerceIn(140, 480)
         scroller.startScroll(scrollX, 0, targetX - scrollX, 0, duration)
         postInvalidateOnAnimation()
     }
@@ -7207,12 +7634,18 @@ private class PanePagerView(context: Context) : ViewGroup(context) {
                 dragging = false
                 val w = if (width > 0) width else 1
                 val offset = scrollX - dragStartPage * w
+                // Switching panes must feel deliberate (v0.9.72): a
+                // light slide no longer flips the tab. The drag has
+                // to cover ~40% of the pane width, or end in a firm
+                // fling (>= 1100 px/s) whose direction AGREES with
+                // the drag — a fling back against the drag falls
+                // through to the distance rule instead of flipping.
                 var target = dragStartPage
                 when {
-                    velocityX < -500f -> target = dragStartPage + 1
-                    velocityX > 500f -> target = dragStartPage - 1
-                    offset > w * 0.25f -> target = dragStartPage + 1
-                    offset < -w * 0.25f -> target = dragStartPage - 1
+                    velocityX < -1100f && offset >= 0 -> target = dragStartPage + 1
+                    velocityX > 1100f && offset <= 0 -> target = dragStartPage - 1
+                    offset > w * 0.40f -> target = dragStartPage + 1
+                    offset < -w * 0.40f -> target = dragStartPage - 1
                 }
                 goToPage(target.coerceIn(0, maxPage), animate = true)
                 return true

@@ -2153,9 +2153,6 @@
         if(info&&info.ok)hideJetRetryBanner();
         if(!info||!info.ok){
           window.__jetAudioHint = false;
-          window.__jetListen = false;
-          window.__jetListenUrl = '';
-          window.__jetListenTitle = '';
           state.videoStreamsReady = true;
           state.formats.forEach(stream=>{stream.sizeText='Size N/A';if(stream.group==='video')stream.available=false;});
           renderFormatLists();
@@ -2226,30 +2223,6 @@
           window.__jetAudioHint = false;
           const firstMusic = state.formats.find(stream => stream.group === 'music' && stream.available);
           if (firstMusic) state.selectedFormatId = firstMusic.id;
-        }
-        // One-shot listen request (browser pane's headphone button):
-        // skip the download sheet entirely and hand the page URL to
-        // the native music service, which resolves the best audio
-        // stream and plays it in the background. The flag is bound
-        // to the URL it was issued for, so a stale flag can never
-        // hijack a later, unrelated sheet; with no playable music
-        // format (or no bridge) the normal sheet below takes over.
-        if (window.__jetListen) {
-          const listenFor = normalizeMediaInfoUrl(window.__jetListenUrl || '');
-          const listenTitle = window.__jetListenTitle || '';
-          window.__jetListen = false;
-          window.__jetListenUrl = '';
-          window.__jetListenTitle = '';
-          if (listenFor && listenFor === normalizeMediaInfoUrl(state.pendingUrl)) {
-            const firstMusic = state.formats.find(stream => stream.group === 'music' && stream.available);
-            if (firstMusic && hasAndroid() && window.JetAndroid.playAudioStream) {
-              window.JetAndroid.playAudioStream(state.pendingUrl, state.fetchedTitle || listenTitle, 'YouTube');
-              $('format-modal').classList.add('hidden');
-              $('fetching-info-bar').classList.add('hidden');
-              state.pendingUrl = '';
-              return;
-            }
-          }
         }
         renderFormatLists();
       }
@@ -2960,8 +2933,22 @@
         const doneCount = state.doneDownloads.length;
         $('dl-active-tab-count').textContent = activeCount;
         $('dl-done-tab-count').textContent = doneCount;
-        $('nav-dl-badge').textContent = activeCount;
-        $('nav-dl-badge').classList.toggle('hidden', activeCount === 0);
+        // The in-page bottom nav (and its nav-dl-badge) was removed
+        // in the v0.9.63 native-pager refactor, so no element with
+        // that id exists anymore. Touching it unguarded threw a
+        // TypeError that aborted renderDownloads() right here —
+        // after the tab counts were set but before the subtitle
+        // and both lists rendered (Downloads showed "Done (35)"
+        // with a completely empty list) — and, because the first
+        // renderDownloads() call happens during startup, the throw
+        // also aborted the init tail (library render and the
+        // download-settings hydration), leaving Settings'
+        // download path stuck on "Loading…". Guard the badge.
+        const navDlBadge = $('nav-dl-badge');
+        if (navDlBadge) {
+          navDlBadge.textContent = activeCount;
+          navDlBadge.classList.toggle('hidden', activeCount === 0);
+        }
         $('downloads-subtitle').textContent = `${activeCount} active · ${doneCount} completed`;
 
         const activeList = $('downloads-active-list');

@@ -1,9 +1,10 @@
 {
-  "versionCode": 414,
-  "versionName": "0.9.71",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.71/app-universal-release.apk",
+  "versionCode": 415,
+  "versionName": "0.9.72",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.72/app-universal-release.apk",
   "changelog": [
-    "Bumped app version to 0.9.71 (versionCode 414)",
+    "Bumped app version to 0.9.72 (versionCode 415)",
+    "Tab swipe is less sensitive, the YouTube feed chip bar and YT Music's own top bar are gone, leaving a tab pauses its video, the watch-page headphone is now a background-play toggle with a quiet notification, and the Downloads list renders your completed files again",
     "Watch page: the video title is visible again above the Download row",
     "Bumped app version to 0.9.70 (versionCode 413)",
     "Watch page: Download row moved up under the title, headphone plays the audio in the background, more button opens a menu",
