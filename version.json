@@ -1,8 +1,10 @@
 {
-  "versionCode": 393,
-  "versionName": "0.9.50",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.50/app-universal-release.apk",
+  "versionCode": 394,
+  "versionName": "0.9.51",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.51/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.51 (versionCode 394)",
+    "Library video thumbnails now auto-fit: the whole video frame is shown inside the square card over a blurred backdrop of the same frame, so faces and edges are no longer cropped off",
     "Bumped app version to 0.9.50 (versionCode 393)",
     "Fixed the Library header: grid cards no longer peek through in a strip above the title while scrolling — the sticky header now covers the top edge completely",
     "Bumped app version to 0.9.49 (versionCode 392)",
