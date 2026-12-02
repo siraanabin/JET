@@ -241,6 +241,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var pendingSharedUrl: String? = null
     private var pendingBrowserSearch: Boolean = false
+    private var pendingBrowserScreen: String? = null
     private var lastDeliveredClipboardUrl: String? = null
     private var musicController: MediaController? = null
     private val videoPlaybackStartedReceiver = object : android.content.BroadcastReceiver() {
@@ -759,6 +760,10 @@ class MainActivity : AppCompatActivity() {
                     pendingBrowserSearch = false
                     callJs("onNativeBrowserSearchRequested", "")
                 }
+                pendingBrowserScreen?.let { screen ->
+                    pendingBrowserScreen = null
+                    callJs("onNativeBrowserNavigate", JSONObject.quote(screen))
+                }
                 dispatchClipboardUrlToWebView()
                 pushScannedLibraryToWeb()
                 syncNetworkStateToJs()
@@ -1217,6 +1222,17 @@ class MainActivity : AppCompatActivity() {
                 callJs("onNativeBrowserSearchRequested", "")
             } else {
                 pendingBrowserSearch = true
+            }
+        }
+        // The in-app browser's bottom navigation hands off to a main
+        // screen (Home / Downloads / Library / Settings).
+        val browserScreen = intent?.getStringExtra(BrowserActivity.EXTRA_GO_SCREEN)?.trim()
+        if (!browserScreen.isNullOrEmpty()) {
+            intent.removeExtra(BrowserActivity.EXTRA_GO_SCREEN)
+            if (::webView.isInitialized && webView.url != null) {
+                callJs("onNativeBrowserNavigate", JSONObject.quote(browserScreen))
+            } else {
+                pendingBrowserScreen = browserScreen
             }
         }
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {

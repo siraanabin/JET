@@ -5,10 +5,8 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -33,17 +31,24 @@ import androidx.webkit.WebViewFeature
  * Home tab bar for YouTube / YT Music and the other quick sites.
  *
  * A native copy of the app's tab bar (SEARCH | YOUTUBE | YT MUSIC | MORE)
- * sits fixed above the browser toolbar, mirroring the Home tabs: SEARCH
- * hands control back to MainActivity's Home search, the site tabs load in
- * this same WebView, and MORE offers the same five sites as Home's menu.
+ * is the only chrome at the top, with the loading progress bar directly
+ * under it, mirroring the Home tabs: SEARCH hands control back to
+ * MainActivity's Home search, the site tabs load in this same WebView,
+ * and MORE offers the same five sites as Home's menu. There is no
+ * toolbar row: system back walks the WebView history and finishes at
+ * the start, and the SEARCH tab leaves the browser.
  *
- * The toolbar Download button hands the current page URL to MainActivity
- * through the exact ACTION_SEND path shared links use, so it lands in
- * handleIncomingIntent -> onNativeSharedUrl like any pasted/shared link.
- * On YouTube / YT Music pages an injected script additionally puts a
- * download button on every video/song item and a big one on the watch
- * page; those call the JetBrowserDl interface, which uses the same
- * ACTION_SEND hand-off for the item's own URL.
+ * At the bottom sits JET's own bottom navigation (Home highlighted,
+ * Downloads, Library, Settings), mirroring the main UI's bar; tapping
+ * an item hands off to MainActivity and finishes the browser. The
+ * browsed sites' own bottom bars are hidden by the injected script.
+ *
+ * On YouTube / YT Music pages an injected script puts a download
+ * button on every video/song item and a big one on the watch page;
+ * those call the JetBrowserDl interface, which hands the item's URL
+ * to MainActivity through the exact ACTION_SEND path shared links use,
+ * landing in handleIncomingIntent -> onNativeSharedUrl like any
+ * pasted/shared link.
  *
  * Chrome colors and the WebView's dark mode follow the app theme: the UI
  * passes its current dark/light state in via EXTRA_DARK_THEME.
@@ -54,6 +59,7 @@ class BrowserActivity : AppCompatActivity() {
         const val EXTRA_URL = "extra_url"
         const val EXTRA_DARK_THEME = "extra_dark_theme"
         const val EXTRA_GO_HOME_SEARCH = "extra_go_home_search"
+        const val EXTRA_GO_SCREEN = "extra_go_screen"
 
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
@@ -174,7 +180,16 @@ class BrowserActivity : AppCompatActivity() {
         else if (document.body) document.body.insertBefore(btn, document.body.firstChild);
       } catch (e) {}
     }
-    function decorate() { decorateItems(); decorateWatch(); }
+    function hidePivotBar() {
+      try {
+        if (document.getElementById('jet-pivot-style')) return;
+        var st = document.createElement('style');
+        st.id = 'jet-pivot-style';
+        st.textContent = 'ytm-pivot-bar-renderer,ytmusic-pivot-bar-renderer{display:none !important} ytm-app,ytmusic-app,#page-manager{padding-bottom:0 !important}';
+        (document.head || document.documentElement).appendChild(st);
+      } catch (e) {}
+    }
+    function decorate() { hidePivotBar(); decorateItems(); decorateWatch(); }
     var pending = false;
     function schedule() {
       if (pending) return;
@@ -195,14 +210,10 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: WebView
-    private lateinit var backButton: TextView
-    private lateinit var forwardButton: TextView
-    private lateinit var titleText: TextView
     private lateinit var progressBar: ProgressBar
 
     private var darkTheme: Boolean = false
     private var chromeBg: Int = Color.WHITE
-    private var chromeText: Int = Color.BLACK
     private var chromeMuted: Int = Color.GRAY
     private var accentColor: Int = Color.parseColor("#2563EB")
     private var dividerColor: Int = Color.parseColor("#E2E8F0")
@@ -233,13 +244,11 @@ class BrowserActivity : AppCompatActivity() {
         }
         if (darkTheme) {
             chromeBg = Color.parseColor("#0F172A")
-            chromeText = Color.WHITE
             chromeMuted = Color.parseColor("#94A3B8")
             accentColor = Color.parseColor("#60A5FA")
             dividerColor = Color.parseColor("#1E293B")
         } else {
             chromeBg = Color.WHITE
-            chromeText = Color.parseColor("#0F172A")
             chromeMuted = Color.parseColor("#64748B")
             accentColor = Color.parseColor("#2563EB")
             dividerColor = Color.parseColor("#E2E8F0")
@@ -254,85 +263,11 @@ class BrowserActivity : AppCompatActivity() {
             setBackgroundColor(chromeBg)
         }
 
-        // ---- App tab bar (fixed above the toolbar) ----
+        // ---- App tab bar (the only chrome at the top) ----
         root.addView(buildTabBar())
         root.addView(divider())
 
-        // ---- Toolbar ----
-        val toolbar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(chromeBg)
-            setPadding(dp(4), dp(4), dp(8), dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(52)
-            )
-        }
-
-        fun navButton(glyph: String, description: String): TextView =
-            TextView(this).apply {
-                text = glyph
-                contentDescription = description
-                setTextColor(chromeText)
-                textSize = 24f
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(44))
-            }
-
-        backButton = navButton("‹", "Back").apply {
-            setOnClickListener { if (webView.canGoBack()) webView.goBack() }
-        }
-        forwardButton = navButton("›", "Forward").apply {
-            setOnClickListener { if (webView.canGoForward()) webView.goForward() }
-        }
-        val reloadButton = navButton("⟳", "Reload").apply {
-            textSize = 17f
-            setOnClickListener { webView.reload() }
-        }
-
-        titleText = TextView(this).apply {
-            setTextColor(chromeText)
-            textSize = 13f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setPadding(dp(6), 0, dp(8), 0)
-        }
-
-        val downloadButton = TextView(this).apply {
-            text = "Download"
-            contentDescription = "Download this page with JET"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(Color.parseColor("#2563EB"))
-            }
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
-            setOnClickListener { sendCurrentPageToDownloader() }
-        }
-
-        val closeButton = navButton("✕", "Close browser").apply {
-            textSize = 16f
-            setOnClickListener { finish() }
-        }
-
-        toolbar.addView(backButton)
-        toolbar.addView(forwardButton)
-        toolbar.addView(reloadButton)
-        toolbar.addView(titleText)
-        toolbar.addView(downloadButton)
-        toolbar.addView(closeButton)
-        root.addView(toolbar)
-        root.addView(divider())
-
+        // Loading progress sits directly under the tab row.
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
@@ -352,6 +287,10 @@ class BrowserActivity : AppCompatActivity() {
             setBackgroundColor(if (darkTheme) Color.parseColor("#0F0F0F") else Color.WHITE)
         }
         root.addView(webView)
+
+        // ---- JET bottom navigation ----
+        root.addView(divider())
+        root.addView(buildBottomNav())
         setContentView(root)
 
         configureWebView()
@@ -367,7 +306,6 @@ class BrowserActivity : AppCompatActivity() {
             webView.loadUrl(startUrl)
         }
         updateActiveTabForUrl(startUrl)
-        updateToolbarState()
     }
 
     private fun divider(): View = View(this).apply {
@@ -479,6 +417,68 @@ class BrowserActivity : AppCompatActivity() {
         finish()
     }
 
+    /**
+     * JET's own bottom navigation, mirroring the main UI's bar (Home,
+     * Downloads, Library, Settings) in the browser chrome's glyph style.
+     * Home is highlighted while browsing; every item hands off to
+     * MainActivity and closes the browser.
+     */
+    private fun buildBottomNav(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(chromeBg)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(58)
+            )
+        }
+        val items = listOf(
+            Triple("⌂", "Home", "home"),
+            Triple("↓", "Downloads", "downloads"),
+            Triple("▤", "Library", "library"),
+            Triple("⚙", "Settings", "settings")
+        )
+        items.forEachIndexed { index, item ->
+            val (glyph, label, screen) = item
+            val color = if (index == 0) accentColor else chromeMuted
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                isClickable = true
+                contentDescription = label
+                setOnClickListener { goToMainScreen(screen) }
+            }
+            val icon = TextView(this).apply {
+                text = glyph
+                gravity = Gravity.CENTER
+                textSize = 19f
+                setTextColor(color)
+            }
+            val text = TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                textSize = 10f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(color)
+            }
+            cell.addView(icon)
+            cell.addView(text)
+            bar.addView(cell)
+        }
+        return bar
+    }
+
+    /** Bottom-nav hand-off: land on a main screen and close the browser. */
+    private fun goToMainScreen(screen: String) {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            putExtra(EXTRA_GO_SCREEN, screen)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        startActivity(intent)
+        finish()
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     private fun configureWebView() {
         val settings = webView.settings
@@ -518,25 +518,18 @@ class BrowserActivity : AppCompatActivity() {
                 progressBar.progress = newProgress
                 progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
             }
-
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                if (!title.isNullOrBlank()) titleText.text = title
-            }
         }
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 progressBar.visibility = View.VISIBLE
                 progressBar.progress = 0
-                if (!url.isNullOrBlank()) titleText.text = url
                 updateActiveTabForUrl(url)
-                updateToolbarState(updateTitle = false)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 progressBar.visibility = View.GONE
                 updateActiveTabForUrl(url)
-                updateToolbarState()
                 injectDownloadButtons(url)
             }
 
@@ -590,24 +583,12 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateToolbarState(updateTitle: Boolean = true) {
-        if (!::webView.isInitialized) return
-        val canBack = webView.canGoBack()
-        val canForward = webView.canGoForward()
-        backButton.isEnabled = canBack
-        backButton.alpha = if (canBack) 1f else 0.35f
-        forwardButton.isEnabled = canForward
-        forwardButton.alpha = if (canForward) 1f else 0.35f
-        if (updateTitle) {
-            val title = webView.title?.takeIf { it.isNotBlank() }
-            titleText.text = title ?: webView.url.orEmpty()
-        }
-    }
-
     /**
      * Hands a URL to the downloader through MainActivity's shared link
      * entry (ACTION_SEND / text/plain), reusing handleIncomingIntent and
      * the onNativeSharedUrl delivery exactly as a system share would.
+     * Used by the injected per-item / watch-page download buttons
+     * (JetBrowserDl).
      */
     private fun sendUrlToDownloader(pageUrl: String) {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -618,12 +599,6 @@ class BrowserActivity : AppCompatActivity() {
         }
         startActivity(intent)
         finish()
-    }
-
-    private fun sendCurrentPageToDownloader() {
-        val pageUrl = webView.url?.trim().orEmpty()
-        if (pageUrl.isEmpty() || pageUrl.startsWith("about:", true)) return
-        sendUrlToDownloader(pageUrl)
     }
 
     override fun onResume() {

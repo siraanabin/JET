@@ -104,10 +104,19 @@
        Same text-tab language as the Library tabs (muted labels, accent
        underline on the active tab), pinned to the very top of Home and
        sticky: it stays fixed at the top while Home content scrolls
-       under it. */
+       under it, flush against the top edge with no gap above it.
+       Two offsets make that work: (1) #screen-home pulls itself up
+       over the scroll container's 16px top padding, so the bar's
+       natural position is the very top; (2) the bar's sticky top is
+       -16px, because a sticky element may not rise above the scroll
+       container's content-box top (16px below the viewport top here)
+       — top:0 would clamp the bar to y=16 and leave a blank band
+       above the labels, while -16px cancels the clamp so the bar
+       hugs the top edge both at rest and while stuck. */
+    #screen-home { margin-top: -16px; }
     .home-tabbar {
-      position: sticky; top: 0; z-index: 30;
-      margin: -16px -16px 0; padding: 4px 12px 0;
+      position: sticky; top: -16px; z-index: 30;
+      margin: 0 -16px; padding: 4px 12px 0;
       background-color: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
     }
     /* Cover the scroll container's top-padding strip above the stuck
@@ -2287,6 +2296,12 @@
         const searchTab = document.getElementById('shortcut-search');
         if (searchTab) activateHomeTab(searchTab, false);
         else focusUrlInput();
+      };
+
+      // The in-app browser's bottom navigation hands off here: switch
+      // to the requested main screen.
+      window.onNativeBrowserNavigate = function (screen) {
+        if (['home', 'downloads', 'library', 'settings'].indexOf(screen) !== -1) switchScreen(screen);
       };
 
       function applyMediaInfoPayload(info) {
