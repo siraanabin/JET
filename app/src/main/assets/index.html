@@ -1375,7 +1375,7 @@
           }
         }, 10000);
       }
-      // ---------- Native pager lock ----------
+      // ---------- Native pager lock + chrome visibility ----------
       // The browser panes sit next to this WebView in a native
       // horizontal pager. The pager may only answer drags on the
       // plain Home screen: any other screen, or any open overlay
@@ -1383,7 +1383,30 @@
       // update prompt...), locks it. A MutationObserver on the
       // overlays' class attributes catches every open/close path,
       // including ones reached only via the back handler.
+      // The same overlay detection also drives the native chrome:
+      // while the splash or any of those layers is up, the native
+      // tab bar and bottom nav hide completely (setChromeHidden) so
+      // the layer gets the full screen instead of being overlapped.
       let pagerLockState = null;
+      let chromeHiddenState = null;
+      function jetSplashVisible() {
+        // The intro splash dismisses in two steps: it gains the
+        // jet-intro-fading class (opacity -> 0), then the node is
+        // removed from the DOM. Either state past the first means
+        // the splash no longer covers the screen.
+        const splash = document.getElementById('jet-intro-overlay');
+        return !!splash && !splash.classList.contains('jet-intro-fading');
+      }
+      function syncChromeVisibility() {
+        const hidden = jetSplashVisible() || jetAnyOverlayOpen();
+        if (hidden === chromeHiddenState) return;
+        chromeHiddenState = hidden;
+        try {
+          if (window.JetAndroid && typeof window.JetAndroid.setChromeHidden === 'function') {
+            window.JetAndroid.setChromeHidden(hidden);
+          }
+        } catch (_) {}
+      }
       function jetAnyOverlayOpen() {
         const hiddenToggleIds = [
           'format-modal', 'theme-modal', 'oss-modal', 'app-update-modal',
@@ -1399,6 +1422,9 @@
         return false;
       }
       function syncPagerLock() {
+        // Chrome sync runs on every pass (it has its own change
+        // guard); the lock below may early-return on no change.
+        syncChromeVisibility();
         const locked = state.screen !== 'home' || jetAnyOverlayOpen();
         if (locked === pagerLockState) return;
         pagerLockState = locked;
@@ -1412,11 +1438,19 @@
         const pagerLockObserver = new MutationObserver(() => syncPagerLock());
         ['format-modal', 'theme-modal', 'oss-modal', 'app-update-modal',
           'feedback-screen', 'about-modal', 'library-rename-modal',
-          'library-delete-modal', 'lib-media-modal', 'mx-player', 'mx-menu'
+          'library-delete-modal', 'lib-media-modal', 'mx-player', 'mx-menu',
+          'jet-intro-overlay'
         ].forEach((id) => {
           const el = document.getElementById(id);
           if (el) pagerLockObserver.observe(el, { attributes: true, attributeFilter: ['class'] });
         });
+        // The splash node is removed from the DOM when the intro
+        // finishes (an attribute observer cannot see that), so watch
+        // body's child list too; the syncs above are change-guarded,
+        // so unrelated body mutations cost nothing.
+        if (document.body) {
+          pagerLockObserver.observe(document.body, { childList: true });
+        }
       } catch (_) {}
       syncPagerLock();
 

@@ -457,8 +457,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chromeRoot: LinearLayout
     private lateinit var chromeTabBar: LinearLayout
     private lateinit var chromeBottomNav: LinearLayout
+    private lateinit var chromeTabDivider: View
+    private lateinit var chromeBottomDivider: View
     private lateinit var pagerView: PanePagerView
     private lateinit var browserProgressBar: ProgressBar
+    // Chrome visibility is decided in exactly one place
+    // (updateChromeVisibility) from two signals: chromeModalHidden
+    // (splash / sheets / modals up in the UI WebView, reported via
+    // JetAndroid.setChromeHidden) and uiScreen (the tab bar is
+    // Home-only chrome). chromeSignalReceived backs the startup
+    // fallback that forces the bars visible if the page never reports.
+    private var chromeModalHidden: Boolean = false
+    private var chromeSignalReceived: Boolean = false
     private val browserPanes = arrayOfNulls<WebView>(4)
     private val browserPlaceholders = arrayOfNulls<View>(4)
     private val chromeDividers = mutableListOf<View>()
@@ -973,7 +983,8 @@ class MainActivity : AppCompatActivity() {
         }
         chromeTabBar = buildPagerTabBar()
         chromeRoot.addView(chromeTabBar)
-        chromeRoot.addView(chromeDivider())
+        chromeTabDivider = chromeDivider()
+        chromeRoot.addView(chromeTabDivider)
 
         // Page-load progress for the browser panes, directly under the
         // tab row (pane 0 loads a local asset and never shows it).
@@ -1029,13 +1040,33 @@ class MainActivity : AppCompatActivity() {
             pagerView.addView(placeholder)
         }
 
-        chromeRoot.addView(chromeDivider())
+        chromeBottomDivider = chromeDivider()
+        chromeRoot.addView(chromeBottomDivider)
         chromeBottomNav = buildPagerBottomNav()
         chromeRoot.addView(chromeBottomNav)
         rootContainer.addView(chromeRoot)
         setContentView(rootContainer)
         setActivePagerTab(PAGER_TAB_SEARCH)
         updateBottomNavHighlight()
+
+        // Start with the chrome hidden: the splash overlay covers the
+        // UI WebView at launch, and the bars must not flash around it.
+        // The page's first chrome sync reports the splash (keeps them
+        // hidden) and reports again when it dismisses (bars appear).
+        // Safety fallback: if no setChromeHidden call ever arrives
+        // (e.g. the page failed early), force the bars visible after a
+        // few seconds so the app can never be left bar-less.
+        chromeTabBar.visibility = View.GONE
+        chromeTabDivider.visibility = View.GONE
+        browserProgressBar.visibility = View.GONE
+        chromeBottomDivider.visibility = View.GONE
+        chromeBottomNav.visibility = View.GONE
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!chromeSignalReceived) {
+                chromeModalHidden = false
+                updateChromeVisibility()
+            }
+        }, 3500)
 
         val settings: WebSettings = webView.settings
         settings.javaScriptEnabled = true
@@ -1873,6 +1904,60 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * The single place that decides chrome visibility, combining the
+     * two signals:
+     *  - chromeModalHidden: the splash, a bottom sheet, a modal, the
+     *    feedback screen, the music player or the mx menu is up inside
+     *    the UI WebView. Both bars hide completely (GONE, not just
+     *    covered) so the pager/WebView expands to full height and the
+     *    layer gets the whole screen, as in the pre-pager design.
+     *  - uiScreen: the top tab bar is Home/pager navigation, so it
+     *    only exists on the Home screen; Downloads, Library and
+     *    Settings get the full height under just the bottom nav. The
+     *    bottom nav is unaffected by the screen rule — it is always
+     *    there to navigate back (and the pager is locked off-Home, so
+     *    hiding the tab bar there cannot strand the user).
+     * The progress bar belongs to the tab bar: it hides with it, and
+     * otherwise keeps its permanent-slot behaviour (INVISIBLE on pane
+     * 0 / when idle; the browser panes' load callbacks own
+     * VISIBLE/INVISIBLE while a page loads). Plain GONE/VISIBLE, no
+     * animation — screen switches already relayout the WebView.
+     */
+    private fun updateChromeVisibility() {
+        if (!::chromeTabBar.isInitialized || !::chromeBottomNav.isInitialized) return
+        val tabBarVisible = !chromeModalHidden && uiScreen == "home"
+        chromeTabBar.visibility = if (tabBarVisible) View.VISIBLE else View.GONE
+        if (::chromeTabDivider.isInitialized) {
+            chromeTabDivider.visibility = chromeTabBar.visibility
+        }
+        if (::browserProgressBar.isInitialized) {
+            when {
+                !tabBarVisible -> browserProgressBar.visibility = View.GONE
+                pagerPage == 0 -> browserProgressBar.visibility = View.INVISIBLE
+                browserProgressBar.visibility == View.GONE ->
+                    browserProgressBar.visibility = View.INVISIBLE
+            }
+        }
+        chromeBottomNav.visibility = if (!chromeModalHidden) View.VISIBLE else View.GONE
+        if (::chromeBottomDivider.isInitialized) {
+            chromeBottomDivider.visibility = chromeBottomNav.visibility
+        }
+    }
+
+    /**
+     * The browser panes' load callbacks set the progress bar's
+     * visibility directly; while the chrome is supposed to be hidden
+     * (modal up, or a non-Home screen) they must not resurrect it as a
+     * lone strip at the top of the screen.
+     */
+    private fun gateProgressBarVisibility() {
+        if (!::browserProgressBar.isInitialized) return
+        if (chromeModalHidden || uiScreen != "home") {
+            browserProgressBar.visibility = View.GONE
+        }
+    }
+
     private fun onBottomNavItemClicked(screen: String) {
         if (::pagerView.isInitialized && pagerPage != 0) {
             pagerView.goToPage(0, animate = true)
@@ -1899,9 +1984,10 @@ class MainActivity : AppCompatActivity() {
             lastSettledPagerPage = page
         }
         if (page != 0) ensureBrowserPane(page)
-        if (page == 0 && ::browserProgressBar.isInitialized) {
-            browserProgressBar.visibility = View.INVISIBLE
-        }
+        // Re-run the chrome decision for the newly settled pane (on
+        // pane 0 this also parks the progress bar back to its idle
+        // INVISIBLE slot, or GONE while the chrome is hidden).
+        updateChromeVisibility()
         updateBottomNavHighlight()
     }
 
@@ -2048,6 +2134,7 @@ class MainActivity : AppCompatActivity() {
                 browserProgressBar.progress = newProgress
                 browserProgressBar.visibility =
                     if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
+                gateProgressBarVisibility()
             }
         }
 
@@ -2056,11 +2143,15 @@ class MainActivity : AppCompatActivity() {
                 if (pagerPage == paneIndex) {
                     browserProgressBar.visibility = View.VISIBLE
                     browserProgressBar.progress = 0
+                    gateProgressBarVisibility()
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (pagerPage == paneIndex) browserProgressBar.visibility = View.INVISIBLE
+                if (pagerPage == paneIndex) {
+                    browserProgressBar.visibility = View.INVISIBLE
+                    gateProgressBarVisibility()
+                }
                 injectBrowserDownloadButtons(wv, url)
             }
 
@@ -5364,6 +5455,29 @@ class MainActivity : AppCompatActivity() {
                 if (uiScreen != target) {
                     uiScreen = target
                     updateBottomNavHighlight()
+                    // The tab bar is Home-only chrome: entering
+                    // Downloads / Library / Settings hides it, coming
+                    // back to Home restores it.
+                    updateChromeVisibility()
+                }
+            }
+        }
+
+        /**
+         * The UI WebView reports whenever a modal layer is up (the
+         * splash overlay, a bottom sheet, a modal, the feedback
+         * screen, the music player, the mx menu) so both native chrome
+         * bars can hide completely and the layer gets the full screen.
+         * Idempotent; also marks that the page's chrome signal is
+         * alive, which disarms the startup fallback.
+         */
+        @JavascriptInterface
+        fun setChromeHidden(hidden: Boolean) {
+            runOnUiThread {
+                chromeSignalReceived = true
+                if (chromeModalHidden != hidden) {
+                    chromeModalHidden = hidden
+                    updateChromeVisibility()
                 }
             }
         }
