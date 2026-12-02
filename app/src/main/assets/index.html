@@ -579,8 +579,8 @@
         <!-- Quick Site Tabs (Library-style tab bar) -->
         <div class="home-tabbar">
           <nav class="home-tabs" id="home-shortcuts" aria-label="Quick site shortcuts">
-            <button type="button" class="home-tab active" data-home-tab data-site-url="https://www.youtube.com">YOUTUBE</button>
-            <button type="button" class="home-tab" data-home-tab id="shortcut-search">SEARCH</button>
+            <button type="button" class="home-tab active" data-home-tab id="shortcut-search">SEARCH</button>
+            <button type="button" class="home-tab" data-home-tab data-site-url="https://www.youtube.com">YOUTUBE</button>
             <button type="button" class="home-tab" data-home-tab data-site-url="https://music.youtube.com">YT MUSIC</button>
             <div class="home-tab-wrap">
               <button type="button" class="home-tab" data-home-tab id="shortcut-more-btn" aria-haspopup="true">MORE</button>
@@ -2140,24 +2140,40 @@
           openSiteShortcut(url);
         }
       }
-      const shortcutSearchBtn = $('shortcut-search');
-      if (shortcutSearchBtn) shortcutSearchBtn.addEventListener('click', focusUrlInput);
+      // Home tabs: one shared activation path for taps and swipes. It moves
+      // the accent underline to the tab and fires the tab's normal action —
+      // Search focuses the URL input, site tabs open the in-app browser,
+      // More opens its menu.
+      const homeTabs = Array.from(document.querySelectorAll('[data-home-tab]'));
+      function activateHomeTab(tab, openMore) {
+        if (!tab) return;
+        homeTabs.forEach((t) => t.classList.toggle('active', t === tab));
+        if (tab.id === 'shortcut-search') {
+          closeShortcutMoreMenu();
+          focusUrlInput();
+        } else if (tab.id === 'shortcut-more-btn') {
+          const menu = $('shortcut-more-menu');
+          if (menu) {
+            if (openMore) menu.classList.remove('hidden');
+            else menu.classList.toggle('hidden');
+          }
+        } else if (tab.dataset && tab.dataset.siteUrl) {
+          openSiteInBrowser(tab.dataset.siteUrl);
+        }
+      }
+      homeTabs.forEach((tab) => {
+        tab.addEventListener('click', (e) => {
+          if (tab.id === 'shortcut-more-btn') e.stopPropagation();
+          activateHomeTab(tab, false);
+        });
+      });
+      // More-menu site entries (not tabs) open the browser directly.
       document.querySelectorAll('[data-site-url]').forEach((btn) => {
+        if (btn.hasAttribute('data-home-tab')) return;
         btn.addEventListener('click', () => openSiteInBrowser(btn.dataset.siteUrl));
       });
-      // Home tabs: the accent underline follows the tapped tab.
-      document.querySelectorAll('[data-home-tab]').forEach((tab) => {
-        tab.addEventListener('click', () => {
-          document.querySelectorAll('[data-home-tab]').forEach((t) => t.classList.toggle('active', t === tab));
-        });
-      });
-      const shortcutMoreBtn = $('shortcut-more-btn');
       const shortcutMoreMenu = $('shortcut-more-menu');
-      if (shortcutMoreBtn && shortcutMoreMenu) {
-        shortcutMoreBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          shortcutMoreMenu.classList.toggle('hidden');
-        });
+      if (shortcutMoreMenu) {
         document.addEventListener('click', (e) => {
           if (!shortcutMoreMenu.classList.contains('hidden')
             && !e.target.closest('#shortcut-more-menu')
@@ -2165,6 +2181,43 @@
             shortcutMoreMenu.classList.add('hidden');
           }
         });
+      }
+      // Swipe left/right on Home steps through the tabs in order (Search →
+      // YouTube → YT Music → More, no wrap-around) and activates the tab it
+      // lands on. Only clearly horizontal gestures count, so normal vertical
+      // scrolling is never hijacked; swipes starting inside the More menu,
+      // in a form field, or in a horizontally scrollable strip are ignored.
+      const homeScreenEl = $('screen-home');
+      if (homeScreenEl && homeTabs.length) {
+        let homeSwipeStart = null;
+        homeScreenEl.addEventListener('touchstart', (e) => {
+          homeSwipeStart = null;
+          if (!e.changedTouches || e.changedTouches.length !== 1) return;
+          const target = e.target;
+          if (!target || !target.closest) return;
+          if (target.closest('#shortcut-more-menu, input, textarea, select')) return;
+          let node = target;
+          while (node && node !== homeScreenEl) {
+            const ox = window.getComputedStyle(node).overflowX;
+            if ((ox === 'auto' || ox === 'scroll') && node.scrollWidth > node.clientWidth) return;
+            node = node.parentElement;
+          }
+          const t = e.changedTouches[0];
+          homeSwipeStart = { x: t.clientX, y: t.clientY };
+        }, { passive: true });
+        homeScreenEl.addEventListener('touchend', (e) => {
+          if (!homeSwipeStart || !e.changedTouches || !e.changedTouches.length) return;
+          const t = e.changedTouches[0];
+          const dx = t.clientX - homeSwipeStart.x;
+          const dy = t.clientY - homeSwipeStart.y;
+          homeSwipeStart = null;
+          if (Math.abs(dx) < 56 || Math.abs(dx) <= 1.6 * Math.abs(dy)) return;
+          const current = homeTabs.findIndex((tab) => tab.classList.contains('active'));
+          if (current < 0) return;
+          const next = current + (dx < 0 ? 1 : -1);
+          if (next < 0 || next >= homeTabs.length) return;
+          activateHomeTab(homeTabs[next], true);
+        }, { passive: true });
       }
 
       // Native Android Bridge Callbacks

@@ -1,8 +1,11 @@
 {
-  "versionCode": 398,
-  "versionName": "0.9.55",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.55/app-universal-release.apk",
+  "versionCode": 399,
+  "versionName": "0.9.56",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.56/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.56 (versionCode 399)",
+    "Home tab bar reordered: Search first, then YouTube, YT Music, More",
+    "Swipe left/right on Home to move between the tabs",
     "Bumped app version to 0.9.55 (versionCode 398)",
     "Home shortcuts are now a Library-style tab bar at the very top (YouTube, Search, YT Music, More) with the accent underline following the tapped tab",
     "New in-app browser: YouTube and YT Music open and play inside JET, with a Download button that sends the current video straight into the download flow",
