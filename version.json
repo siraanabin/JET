@@ -1,8 +1,10 @@
 {
-  "versionCode": 392,
-  "versionName": "0.9.49",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.49/app-universal-release.apk",
+  "versionCode": 393,
+  "versionName": "0.9.50",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.50/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.50 (versionCode 393)",
+    "Fixed the Library header: grid cards no longer peek through in a strip above the title while scrolling — the sticky header now covers the top edge completely",
     "Bumped app version to 0.9.49 (versionCode 392)",
     "Library rebuilt from scratch in the new media-gallery design: sticky header with scan pill and collapsible search, ALL / VIDEO / AUDIO / ALBUM tabs, a tight 3-column square grid (real thumbnails when available, generated gradient artwork with the song title when not), folder albums with cover and item counts, and a tap-to-open player modal — audio plays inside the modal with live seek and play/pause wired to the music service, video opens the native player, and Open / Rename / Delete actions are built in",
     "Bumped app version to 0.9.48 (versionCode 391)",
