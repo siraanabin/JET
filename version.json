@@ -1,8 +1,10 @@
 {
-  "versionCode": 394,
-  "versionName": "0.9.51",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.51/app-universal-release.apk",
+  "versionCode": 395,
+  "versionName": "0.9.52",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.52/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.52 (versionCode 395)",
+    "Library video thumbnails are back to full-bleed cover fit (the card stays completely filled, sides of the frame cropped) instead of the letterboxed fit with blurred bands",
     "Bumped app version to 0.9.51 (versionCode 394)",
     "Library video thumbnails now auto-fit: the whole video frame is shown inside the square card over a blurred backdrop of the same frame, so faces and edges are no longer cropped off",
     "Bumped app version to 0.9.50 (versionCode 393)",

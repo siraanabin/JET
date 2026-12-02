@@ -213,10 +213,6 @@
       content-visibility: auto; contain-intrinsic-size: auto 128px;
     }
     .lib-card img.lib-art-bg { width: 100%; height: 100%; object-fit: cover; display: block; }
-    /* Video thumbnails auto-fit: the whole frame stays visible
-       (object-fit: contain) over a blurred copy of the same frame. */
-    .lib-card img.lib-art-blur { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(14px); transform: scale(1.25); display: block; }
-    .lib-card img.lib-art-fit { position: relative; object-fit: contain; }
     .lib-audio-surface { width: 100%; height: 100%; padding: 8px; display: flex; flex-direction: column; justify-content: space-between; color: #ffffff; }
     .lib-audio-label {
       font-size: 11px; font-weight: 700; line-height: 1.25;
@@ -3111,11 +3107,6 @@
         const type = item.type || 'video';
         const art = libraryArtworkUrl(item);
         if (art) {
-          if (type === 'video') {
-            return '<img class="lib-art-blur" src="' + libEsc(art) + '" alt="" loading="lazy" decoding="async" aria-hidden="true">'
-              + '<img data-library-thumbnail class="lib-art-bg lib-art-fit" src="' + libEsc(art) + '" alt="" loading="lazy" decoding="async">'
-              + libCardBottomBar(item);
-          }
           return '<img data-library-thumbnail class="lib-art-bg" src="' + libEsc(art) + '" alt="" loading="lazy" decoding="async">'
             + libCardBottomBar(item);
         }
