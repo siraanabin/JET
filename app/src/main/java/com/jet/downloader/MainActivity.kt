@@ -4548,6 +4548,11 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(this@MainActivity, BrowserActivity::class.java).apply {
                     putExtra(BrowserActivity.EXTRA_URL, target)
                 })
+                // The browser tabs sit to the RIGHT of SEARCH in the tab
+                // order, so the browser slides in from the right like the
+                // next tab being swiped to (no hard cut).
+                @Suppress("DEPRECATION")
+                overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
             }
         }
 
@@ -4560,6 +4565,8 @@ class MainActivity : AppCompatActivity() {
                     putExtra(BrowserActivity.EXTRA_URL, target)
                     putExtra(BrowserActivity.EXTRA_DARK_THEME, dark)
                 })
+                @Suppress("DEPRECATION")
+                overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
             }
         }
 

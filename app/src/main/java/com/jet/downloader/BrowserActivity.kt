@@ -5,10 +5,12 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -274,6 +276,17 @@ class BrowserActivity : AppCompatActivity() {
     private val tabLabels = mutableListOf<TextView>()
     private val tabUnderlines = mutableListOf<View>()
 
+    /** The tab the current page belongs to (SEARCH is never a page state). */
+    private var currentTab: Int = TAB_YOUTUBE
+
+    // ---- Site-switch slide animation state machine ----
+    // phase 0 = idle, 1 = sliding the old page out, 2 = sliding the new
+    // page in. pendingSlideInFrom is +1 when the new page should enter
+    // from the right (moving to a tab further right in the order), -1
+    // from the left, 0 when no slide-in is owed.
+    private var slidePhase: Int = 0
+    private var pendingSlideInFrom: Int = 0
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     /** JS interface exposed ONLY in this browser's WebView (Part 3). */
@@ -333,13 +346,17 @@ class BrowserActivity : AppCompatActivity() {
         root.addView(progressBar)
 
         // ---- WebView ----
+        // No flash: the window and the WebView both wear the chrome
+        // background, so a page load never flashes white/black behind
+        // the incoming page.
+        window.setBackgroundDrawable(ColorDrawable(chromeBg))
         webView = WebView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f
             )
-            setBackgroundColor(if (darkTheme) Color.parseColor("#0F0F0F") else Color.WHITE)
+            setBackgroundColor(chromeBg)
         }
         root.addView(webView)
 
@@ -349,10 +366,16 @@ class BrowserActivity : AppCompatActivity() {
         setContentView(root)
 
         configureWebView()
+        installSwipeListener()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else finish()
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    finish()
+                    slideBackTransition()
+                }
             }
         })
 
@@ -418,8 +441,8 @@ class BrowserActivity : AppCompatActivity() {
     private fun onTabClicked(index: Int, anchor: View) {
         when (index) {
             TAB_SEARCH -> goHomeSearch()
-            TAB_YOUTUBE -> webView.loadUrl(YOUTUBE_URL)
-            TAB_YT_MUSIC -> webView.loadUrl(YT_MUSIC_URL)
+            TAB_YOUTUBE -> switchToSite(YOUTUBE_URL, TAB_YOUTUBE)
+            TAB_YT_MUSIC -> switchToSite(YT_MUSIC_URL, TAB_YT_MUSIC)
             TAB_MORE -> showMoreMenu(anchor)
         }
     }
@@ -428,13 +451,14 @@ class BrowserActivity : AppCompatActivity() {
         val popup = PopupMenu(this, anchor)
         MORE_SITES.forEachIndexed { i, site -> popup.menu.add(0, i, i, site.first) }
         popup.setOnMenuItemClickListener { item ->
-            MORE_SITES.getOrNull(item.itemId)?.let { webView.loadUrl(it.second) }
+            MORE_SITES.getOrNull(item.itemId)?.let { switchToSite(it.second, TAB_MORE) }
             true
         }
         popup.show()
     }
 
     private fun setActiveTab(index: Int) {
+        currentTab = index
         tabLabels.forEachIndexed { i, label ->
             label.setTextColor(if (i == index) accentColor else chromeMuted)
         }
@@ -462,6 +486,130 @@ class BrowserActivity : AppCompatActivity() {
         setActiveTab(tabIndexForUrl(url))
     }
 
+    /**
+     * Switch the WebView to another tab's site with a sideways slide, so
+     * tab changes feel like swiping between pages instead of a hard page
+     * load. Direction follows the tab order: moving to a tab further
+     * right slides the old page out to the left and brings the new one
+     * in from the right (and vice versa). Tapping the current tab just
+     * reloads it plainly.
+     */
+    private fun switchToSite(url: String, targetTab: Int) {
+        if (targetTab == currentTab || slidePhase != 0) {
+            // Plain load. If a slide was in flight, cancel it first so
+            // its end action cannot fire a stale loadUrl afterwards
+            // (the end action only loads while phase is still 1).
+            if (slidePhase != 0) resetSlideState()
+            webView.loadUrl(url)
+            return
+        }
+        val direction = if (targetTab > currentTab) 1 else -1
+        val width = webView.width.toFloat()
+        if (width <= 0f) {
+            webView.loadUrl(url)
+            return
+        }
+        slidePhase = 1
+        pendingSlideInFrom = direction
+        webView.animate()
+            .translationX(-direction * width)
+            .setDuration(140)
+            .withEndAction {
+                // The old page is off-screen; start the new load. The
+                // slide-in half runs from onPageStarted.
+                if (slidePhase == 1) webView.loadUrl(url)
+            }
+            .start()
+    }
+
+    /** Slide-in half of a site switch, driven from onPageStarted. */
+    private fun onSlidePageStarted() {
+        if (slidePhase != 1 || pendingSlideInFrom == 0) return
+        val width = webView.width.toFloat()
+        if (width <= 0f) {
+            resetSlideState()
+            return
+        }
+        slidePhase = 2
+        val from = pendingSlideInFrom
+        pendingSlideInFrom = 0
+        webView.translationX = from * width
+        webView.animate()
+            .translationX(0f)
+            .setDuration(180)
+            .withEndAction { if (slidePhase == 2) resetSlideState() }
+            .start()
+    }
+
+    /** Safety net: whatever happened, the WebView ends up untranslated. */
+    private fun resetSlideState() {
+        slidePhase = 0
+        pendingSlideInFrom = 0
+        webView.animate().cancel()
+        webView.translationX = 0f
+    }
+
+    /**
+     * Left/right swipe between the browser tabs, in tab order
+     * [SEARCH, YOUTUBE, YT MUSIC, MORE]. The listener only OBSERVES the
+     * touch stream (it never consumes an event), and a swipe counts
+     * only when it is fast and decisively horizontal: |dx| >= 72px,
+     * |dx| > 2 * |dy|, under 600ms. Vertical scrolling, taps and
+     * in-page carousels therefore behave exactly as before.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun installSwipeListener() {
+        var downX = 0f
+        var downY = 0f
+        var downTime = 0L
+        webView.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    downTime = event.eventTime
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    val elapsed = event.eventTime - downTime
+                    val adx = kotlin.math.abs(dx)
+                    val ady = kotlin.math.abs(dy)
+                    if (elapsed > 0L && elapsed < 600L && adx >= 72f && adx > 2.0f * ady) {
+                        if (dx < 0) onSwipeLeft() else onSwipeRight()
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    private fun onSwipeLeft() {
+        when (currentTab) {
+            TAB_YOUTUBE -> switchToSite(YT_MUSIC_URL, TAB_YT_MUSIC)
+            TAB_YT_MUSIC -> {
+                // Next over is MORE: open its menu, anchored to the tab.
+                val anchor = tabLabels.getOrNull(TAB_MORE)?.parent as? View
+                if (anchor != null) showMoreMenu(anchor)
+            }
+            // TAB_MORE is the last tab: nothing further left.
+        }
+    }
+
+    private fun onSwipeRight() {
+        when (currentTab) {
+            TAB_YOUTUBE -> goHomeSearch()
+            TAB_YT_MUSIC -> switchToSite(YOUTUBE_URL, TAB_YOUTUBE)
+            TAB_MORE -> switchToSite(YT_MUSIC_URL, TAB_YT_MUSIC)
+        }
+    }
+
+    /** Slide back toward MainActivity (reverse of the slide-in). */
+    private fun slideBackTransition() {
+        @Suppress("DEPRECATION")
+        overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
+    }
+
     /** Leave the browser and land on Home with the search input focused. */
     private fun goHomeSearch() {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -470,6 +618,7 @@ class BrowserActivity : AppCompatActivity() {
         }
         startActivity(intent)
         finish()
+        slideBackTransition()
     }
 
     /**
@@ -557,6 +706,7 @@ class BrowserActivity : AppCompatActivity() {
         }
         startActivity(intent)
         finish()
+        slideBackTransition()
     }
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
@@ -605,12 +755,17 @@ class BrowserActivity : AppCompatActivity() {
                 progressBar.visibility = View.VISIBLE
                 progressBar.progress = 0
                 updateActiveTabForUrl(url)
+                onSlidePageStarted()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 progressBar.visibility = View.GONE
                 updateActiveTabForUrl(url)
                 injectDownloadButtons(url)
+                // Safety: a finished load must never leave the WebView
+                // translated off-screen. Phase 2 (slide-in animation)
+                // resets itself from its own end action.
+                if (slidePhase != 2) resetSlideState()
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -679,6 +834,7 @@ class BrowserActivity : AppCompatActivity() {
         }
         startActivity(intent)
         finish()
+        slideBackTransition()
     }
 
     override fun onResume() {

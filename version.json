@@ -1,8 +1,10 @@
 {
-  "versionCode": 404,
-  "versionName": "0.9.61",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.61/app-universal-release.apk",
+  "versionCode": 405,
+  "versionName": "0.9.62",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.62/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.62 (versionCode 405)",
+    "Smoother tabs: the browser slides in and out, and you can swipe left/right inside it to switch tabs",
     "Bumped app version to 0.9.61 (versionCode 404)",
     "Watch page gets a SnapTube-style yellow Download pill that hides when you scroll",
     "Browser: bottom navigation now matches the app's own bottom bar",
