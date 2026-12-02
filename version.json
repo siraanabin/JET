@@ -1,8 +1,10 @@
 {
-  "versionCode": 410,
-  "versionName": "0.9.67",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.67/app-universal-release.apk",
+  "versionCode": 411,
+  "versionName": "0.9.68",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.68/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.68 (versionCode 411)",
+    "Watch page: the Download row now sits above Comments with audio and more buttons beside it, SnapTube-style",
     "Bumped app version to 0.9.67 (versionCode 410)",
     "Fix: the Download button now sits under the video title, above Comments",
     "Bottom bar: Downloads, Library and Settings icons now fill in when selected, like Home",

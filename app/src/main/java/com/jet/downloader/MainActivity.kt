@@ -304,19 +304,129 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         return r.top >= pb - 4;
       } catch (e) { return true; }
     }
-    function makeWatchButton() {
+    var ICON_BTN_CSS = 'flex:0 0 auto;width:48px;height:48px;border-radius:50%;border:none;background:rgba(128,128,128,0.18);color:#888;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center;';
+    function makeSvgIcon(kind) {
+      // Built with DOM APIs only: YouTube enforces Trusted Types, so
+      // assigning an SVG string to innerHTML throws and no icon (in
+      // fact no row) would ever appear.
+      var NS = 'http://www.w3.org/2000/svg';
+      var svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('width', '22');
+      svg.setAttribute('height', '22');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      if (kind === 'audio') {
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        var band = document.createElementNS(NS, 'path');
+        band.setAttribute('d', 'M4 15v-2a8 8 0 0 1 16 0v2');
+        svg.appendChild(band);
+        var xs = [3, 17];
+        for (var i = 0; i < xs.length; i++) {
+          var pad = document.createElementNS(NS, 'rect');
+          pad.setAttribute('x', String(xs[i]));
+          pad.setAttribute('y', '14');
+          pad.setAttribute('width', '4');
+          pad.setAttribute('height', '7');
+          pad.setAttribute('rx', '1.5');
+          svg.appendChild(pad);
+        }
+      } else {
+        svg.setAttribute('fill', 'currentColor');
+        var ys = [5, 12, 19];
+        for (var j = 0; j < ys.length; j++) {
+          var dot = document.createElementNS(NS, 'circle');
+          dot.setAttribute('cx', '12');
+          dot.setAttribute('cy', String(ys[j]));
+          dot.setAttribute('r', '1.8');
+          svg.appendChild(dot);
+        }
+      }
+      return svg;
+    }
+    function wireWatchClick(el, audio) {
+      el.addEventListener('click', function (ev) {
+        try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+        try {
+          if (!window.JetBrowserDl) return;
+          if (audio && window.JetBrowserDl.downloadAudio) window.JetBrowserDl.downloadAudio(location.href);
+          else window.JetBrowserDl.download(location.href);
+        } catch (e) {}
+      }, true);
+      el.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
+    }
+    function makeWatchRow() {
+      // SnapTube-style row: a flexible yellow Download pill, then
+      // circular headphone (audio download) and more-options buttons.
+      var row = document.createElement('div');
+      row.id = 'jet-watch-row';
+      row.style.cssText = 'display:flex;align-items:center;gap:10px;margin:12px;box-sizing:border-box;';
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'jet-watch-dl';
       btn.textContent = 'Download';
       btn.setAttribute('aria-label', 'Download this video with JET');
-      btn.style.cssText = 'display:block;width:calc(100% - 24px);margin:12px auto;height:48px;border-radius:999px;border:none;background:#FFD60A;color:#000;font-weight:700;font-size:16px;text-align:center;cursor:pointer;padding:0;';
-      btn.addEventListener('click', function (ev) {
-        try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
-        try { if (window.JetBrowserDl) window.JetBrowserDl.download(location.href); } catch (e) {}
-      }, true);
-      btn.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
-      return btn;
+      btn.style.cssText = 'flex:1 1 auto;min-width:0;height:48px;border-radius:999px;border:none;background:#FFD60A;color:#000;font-weight:700;font-size:16px;text-align:center;cursor:pointer;padding:0;';
+      wireWatchClick(btn, false);
+      row.appendChild(btn);
+      var audio = document.createElement('button');
+      audio.type = 'button';
+      audio.id = 'jet-watch-audio';
+      audio.setAttribute('aria-label', 'Download audio with JET');
+      audio.style.cssText = ICON_BTN_CSS;
+      audio.appendChild(makeSvgIcon('audio'));
+      wireWatchClick(audio, true);
+      row.appendChild(audio);
+      var more = document.createElement('button');
+      more.type = 'button';
+      more.id = 'jet-watch-more';
+      more.setAttribute('aria-label', 'More download options');
+      more.style.cssText = ICON_BTN_CSS;
+      more.appendChild(makeSvgIcon('more'));
+      wireWatchClick(more, false);
+      row.appendChild(more);
+      return row;
+    }
+    function isDescendantOf(el, ancestor) {
+      var n = el;
+      while (n) { if (n === ancestor) return true; n = n.parentNode; }
+      return false;
+    }
+    function subtreeHasOutside(root, exclude, selector) {
+      // True when root holds a match for selector that lives outside
+      // the exclude subtree — i.e. root is a shared page container,
+      // not part of the comments block itself.
+      try {
+        var nodes = root.querySelectorAll(selector);
+        for (var i = 0; i < nodes.length; i++) {
+          if (nodes[i] !== exclude && !isDescendantOf(nodes[i], exclude)) return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+    function commentsSectionOf(el) {
+      // The comments teaser/entry elements live INSIDE the comments
+      // card; the download row must sit above the whole card, so
+      // climb from the entry element to the section-level ancestor
+      // that wraps the entire comments block (an item-section
+      // renderer, or the comments container itself). Climbing stops
+      // at any container that also holds the player or the metadata
+      // block — that container is page flow, not comments.
+      var node = el;
+      var depth = 0;
+      while (node && node.parentNode && depth < 8) {
+        if (node.tagName === 'YTM-ITEM-SECTION-RENDERER' || node.tagName === 'YTM-COMMENTS' || node.id === 'comments') break;
+        var p = node.parentNode;
+        if (p === document.body || p === document.documentElement) break;
+        if (subtreeHasOutside(p, node, WATCH_PLAYER_SELECTOR)) break;
+        if (subtreeHasOutside(p, node, WATCH_META_SELECTORS.join(','))) break;
+        node = p;
+        depth++;
+      }
+      return node;
     }
     function followsPlayer(el) {
       // Document order is scroll-invariant: a genuine below-player
@@ -343,36 +453,40 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       }
       return null;
     }
-    function placeWatchButton(btn, pb, checksOn) {
-      // Primary: directly above the Comments block, SnapTube-style —
-      // player, then title/channel/actions, then Download, then
-      // Comments, then related videos.
-      var anchor = firstBelowPlayer(WATCH_COMMENTS_SELECTORS, pb, checksOn);
-      if (anchor) {
-        anchor.parentNode.insertBefore(btn, anchor);
-        if (placedBelowPlayer(btn, pb, checksOn)) return true;
-        if (btn.parentNode) btn.parentNode.removeChild(btn);
+    function placeWatchRow(row, pb, checksOn) {
+      // Primary: directly above the whole Comments block (never
+      // inside its card), SnapTube-style — player, then
+      // title/channel/actions, then the Download row, then Comments,
+      // then related videos.
+      var candidate = firstBelowPlayer(WATCH_COMMENTS_SELECTORS, pb, checksOn);
+      if (candidate) {
+        var section = commentsSectionOf(candidate);
+        if (section && section.parentNode && followsPlayer(section) && startsBelowPlayer(section, pb, checksOn)) {
+          section.parentNode.insertBefore(row, section);
+          if (placedBelowPlayer(row, pb, checksOn) && !isDescendantOf(row, section)) return true;
+          if (row.parentNode) row.parentNode.removeChild(row);
+        }
       }
       // Fallback: directly under the title/channel metadata block,
       // but only when that block genuinely sits below the player.
-      anchor = firstBelowPlayer(WATCH_META_SELECTORS, pb, checksOn);
+      var anchor = firstBelowPlayer(WATCH_META_SELECTORS, pb, checksOn);
       if (anchor) {
-        anchor.parentNode.insertBefore(btn, anchor.nextSibling);
-        if (placedBelowPlayer(btn, pb, checksOn)) return true;
-        if (btn.parentNode) btn.parentNode.removeChild(btn);
+        anchor.parentNode.insertBefore(row, anchor.nextSibling);
+        if (placedBelowPlayer(row, pb, checksOn)) return true;
+        if (row.parentNode) row.parentNode.removeChild(row);
       }
       // Last resort: right after the player element itself (the
       // outermost match is the player container), i.e. at the very
       // top of the below-player content — never above the video.
       // Guard: on m.youtube the player container is hoisted to body
       // level as a sticky element; inserting after it there strands
-      // the button at the very top of the page, so a body-level
+      // the row at the very top of the page, so a body-level
       // player is not a usable anchor — wait for a real one instead.
       var player = document.querySelector(WATCH_PLAYER_SELECTOR);
       if (player && player.parentNode && player.parentNode !== document.body && player.parentNode !== document.documentElement) {
-        player.parentNode.insertBefore(btn, player.nextSibling);
-        if (placedBelowPlayer(btn, pb, checksOn)) return true;
-        if (btn.parentNode) btn.parentNode.removeChild(btn);
+        player.parentNode.insertBefore(row, player.nextSibling);
+        if (placedBelowPlayer(row, pb, checksOn)) return true;
+        if (row.parentNode) row.parentNode.removeChild(row);
       }
       return false;
     }
@@ -380,7 +494,11 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       try {
         var legacy = document.querySelector('.jet-dl-watch');
         if (legacy && legacy.parentNode) legacy.parentNode.removeChild(legacy);
-        var existing = document.getElementById('jet-watch-dl');
+        var existing = document.getElementById('jet-watch-row');
+        // A lone pill from an older build (not wrapped in the row)
+        // is residue: drop it, the row replaces it.
+        var lone = document.getElementById('jet-watch-dl');
+        if (lone && (!existing || lone.parentNode !== existing) && lone.parentNode) lone.parentNode.removeChild(lone);
         if (location.pathname.indexOf('/watch') !== 0) {
           if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
           return;
@@ -389,21 +507,30 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         var checksOn = rectChecksActive(pb);
         if (existing) {
           // Self-heal: a YouTube re-render (or an older build) can
-          // leave the button stranded above the player; relocate it
-          // under the video instead of leaving it there. Only while
-          // rect checks are active — a correctly placed button that
-          // has merely scrolled under the sticky player is fine.
-          var stranded = false;
+          // leave the row stranded above the player or inside the
+          // comments card; relocate it instead of leaving it there.
+          // The rect check runs only while rect checks are active —
+          // a correctly placed row that has merely scrolled under
+          // the sticky player is fine.
+          var bad = false;
           if (pb !== null && checksOn) {
-            try { stranded = existing.getBoundingClientRect().top < pb - 4; } catch (e) {}
+            try { bad = existing.getBoundingClientRect().top < pb - 4; } catch (e) {}
           }
-          if (!stranded) return;
+          if (!bad) {
+            var candidate = firstBelowPlayer(WATCH_COMMENTS_SELECTORS, pb, checksOn);
+            if (candidate) {
+              var section = commentsSectionOf(candidate);
+              if (section && isDescendantOf(existing, section)) bad = true;
+            }
+          }
+          if (!bad) return;
           if (existing.parentNode) existing.parentNode.removeChild(existing);
         }
-        // SnapTube-style: an in-flow pill under the title/channel
-        // block, directly above Comments, scrolling with the page.
-        // If no safe anchor exists yet, the next pass retries.
-        if (!placeWatchButton(makeWatchButton(), pb, checksOn)) return;
+        // SnapTube-style: an in-flow row under the title/channel
+        // block, directly above the Comments card, scrolling with
+        // the page. If no safe anchor exists yet, the next pass
+        // retries.
+        if (!placeWatchRow(makeWatchRow(), pb, checksOn)) return;
       } catch (e) {}
     }
     function hidePivotBar() {
@@ -591,6 +718,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private var pendingSharedUrl: String? = null
+    private var pendingAudioHint: Boolean = false
 
     // ---- SnapTube-style in-app pager + shared native chrome ----
     // Layout (top to bottom): native tab bar / progress bar / pager /
@@ -1243,6 +1371,14 @@ class MainActivity : AppCompatActivity() {
                 syncDataStorePreferencesToWeb()
                 notifyEngineState()
                 pendingSharedUrl?.let { shared ->
+                    // Audio hint (browser headphone button) rides with
+                    // the pending URL: set the flag before the hand-off
+                    // fires, exactly as in deliverBrowserDownload.
+                    webView.evaluateJavascript(
+                        "window.__jetAudioHint = " + if (pendingAudioHint) "true" else "false",
+                        null
+                    )
+                    pendingAudioHint = false
                     callJs("onNativeSharedUrl", JSONObject.quote(shared))
                     pendingSharedUrl = null
                 }
@@ -1726,9 +1862,18 @@ class MainActivity : AppCompatActivity() {
             if (!sharedText.isNullOrEmpty()) {
                 val extracted = extractFirstUrl(sharedText) ?: sharedText
                 if (::webView.isInitialized && webView.url != null) {
+                    // A system share is never an audio-hint hand-off:
+                    // clear the flag first (same batch order as
+                    // deliverBrowserDownload) so it cannot leak in.
+                    webView.post {
+                        if (::webView.isInitialized && !isFinishing && !isDestroyed) {
+                            webView.evaluateJavascript("window.__jetAudioHint = false", null)
+                        }
+                    }
                     callJs("onNativeSharedUrl", JSONObject.quote(extracted))
                 } else {
                     pendingSharedUrl = extracted
+                    pendingAudioHint = false
                 }
             }
         }
@@ -2152,7 +2297,14 @@ class MainActivity : AppCompatActivity() {
         fun download(url: String) {
             val target = url.trim()
             if (target.isEmpty()) return
-            runOnUiThread { deliverBrowserDownload(target) }
+            runOnUiThread { deliverBrowserDownload(target, audioHint = false) }
+        }
+
+        @JavascriptInterface
+        fun downloadAudio(url: String) {
+            val target = url.trim()
+            if (target.isEmpty()) return
+            runOnUiThread { deliverBrowserDownload(target, audioHint = true) }
         }
     }
 
@@ -2160,16 +2312,32 @@ class MainActivity : AppCompatActivity() {
      * A download tap inside a browser pane lands exactly where a
      * system share used to: pane 0 comes forward and the UI WebView
      * receives onNativeSharedUrl (which opens the format sheet).
+     * The watch row's headphone button passes an audio hint: the UI
+     * WebView's window.__jetAudioHint flag is set in the same batch,
+     * flag first, so the sheet flow reads it before rendering and
+     * preselects the first music option (one-shot; plain downloads
+     * clear the flag so it can never leak into a later sheet).
      */
-    private fun deliverBrowserDownload(rawUrl: String) {
+    private fun deliverBrowserDownload(rawUrl: String, audioHint: Boolean = false) {
         val target = rawUrl.trim()
         if (target.isEmpty()) return
         val extracted = extractFirstUrl(target) ?: target
         if (::pagerView.isInitialized) pagerView.goToPage(0, animate = true)
         if (::webView.isInitialized && webView.url != null) {
+            // Flag first, hand-off second: both runnables post to the
+            // same WebView queue, so they run in this order.
+            webView.post {
+                if (::webView.isInitialized && !isFinishing && !isDestroyed) {
+                    webView.evaluateJavascript(
+                        "window.__jetAudioHint = " + if (audioHint) "true" else "false",
+                        null
+                    )
+                }
+            }
             callJs("onNativeSharedUrl", JSONObject.quote(extracted))
         } else {
             pendingSharedUrl = extracted
+            pendingAudioHint = audioHint
         }
     }
 

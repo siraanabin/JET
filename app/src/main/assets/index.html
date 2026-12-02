@@ -2152,6 +2152,7 @@
         $('fetching-info-bar').classList.add('hidden');
         if(info&&info.ok)hideJetRetryBanner();
         if(!info||!info.ok){
+          window.__jetAudioHint = false;
           state.videoStreamsReady = true;
           state.formats.forEach(stream=>{stream.sizeText='Size N/A';if(stream.group==='video')stream.available=false;});
           renderFormatLists();
@@ -2213,6 +2214,15 @@
           const tierPick = ['vid-1080', 'vid-720', 'vid-360']
             .find(id => { const s = state.formats.find(f => f.id === id); return s && s.available; });
           state.selectedFormatId = tierPick || (actualVideoFormats[0]?.id || 'aud-fast');
+        }
+        // One-shot audio hint (browser pane's headphone button, set
+        // by native just before this sheet opened): preselect the
+        // first music option instead of the default video tier, then
+        // clear the flag so it never affects a later sheet.
+        if (window.__jetAudioHint) {
+          window.__jetAudioHint = false;
+          const firstMusic = state.formats.find(stream => stream.group === 'music' && stream.available);
+          if (firstMusic) state.selectedFormatId = firstMusic.id;
         }
         renderFormatLists();
       }
