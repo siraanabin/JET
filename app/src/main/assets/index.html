@@ -101,6 +101,16 @@
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
     .library-thumb-frame { aspect-ratio: 4 / 3; }
+    .library-thumb-square { aspect-ratio: 1 / 1; }
+    .library-thumb-wide { aspect-ratio: 16 / 9; }
+    /* Grid view: a video card spans the full row (YouTube feed pattern), so
+       its wide 16:9 frame never sits beside a tall square audio card. */
+    .library-card-wide { grid-column: 1 / -1; }
+
+    /* Library grid scroll performance: skip off-screen card rendering and
+       drop the card shadow inside the grid (long lists repaint cheaper). */
+    #library-items-container [data-play-title] { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+    #library-items-container .surface-card { box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 
     /* Home header stays transparent so no rectangular strip appears behind the JET title. */
 
@@ -157,8 +167,8 @@
 #mx-player:not(.hidden){display:block;animation:mx-in .38s cubic-bezier(.22,1,.36,1) both}
 @keyframes mx-in{from{opacity:0;transform:translateY(26px)}to{opacity:1;transform:translateY(0)}}
 #mx-bg{position:absolute;left:-12%;top:-12%;width:124%;height:124%;object-fit:cover;transform:scale(1.45);filter:blur(40px) brightness(.6) saturate(1.15);-webkit-filter:blur(40px) brightness(.6) saturate(1.15);z-index:0;pointer-events:none}
-.mx-scroll{position:relative;z-index:1;height:100%;overflow-y:auto;overflow-x:hidden;padding-bottom:calc(18px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(11,11,16,.18),rgba(11,11,16,0) 34%,rgba(11,11,16,.28))}
-.mx-head{position:relative;display:grid;grid-template-columns:44px 1fr 44px;align-items:center;gap:8px;padding:calc(16px + env(safe-area-inset-top)) 16px 2px}
+.mx-scroll{position:relative;z-index:1;height:100%;display:flex;flex-direction:column;overflow:hidden;padding-bottom:calc(18px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(11,11,16,.18),rgba(11,11,16,0) 34%,rgba(11,11,16,.28))}
+.mx-head{position:relative;flex:none;display:grid;grid-template-columns:44px 1fr 44px;align-items:center;gap:8px;padding:calc(16px + env(safe-area-inset-top)) 16px 2px}
 .mx-head>button{width:40px;height:40px;border:0;background:transparent;color:#FFFFFF;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:transform .15s ease}
 .mx-head>button:active{transform:scale(.88)}
 .mx-head-center{min-width:0;text-align:center}
@@ -175,8 +185,8 @@
 #mx-sleep-btn.active{color:#FFBE0B}
 #mx-sleep-state{margin-left:auto;font-size:11px;font-weight:800;color:rgba(240,244,255,.55)}
 #mx-sleep-btn.active #mx-sleep-state{color:#FFBE0B}
-#mx-carousel{position:relative;height:calc(var(--mx-cover) + 30px);overflow:hidden;touch-action:pan-y}
-.mx-cover{position:absolute;left:50%;top:50%;width:var(--mx-cover);aspect-ratio:1;border-radius:10px;transform:translate(-50%,-50%);filter:brightness(.55);opacity:0;box-shadow:0 22px 48px rgba(0,0,0,.55);transition:transform .38s ease,filter .38s ease,opacity .38s ease}
+#mx-carousel{position:relative;flex:none;height:calc(var(--mx-cover) + 30px);overflow:hidden;touch-action:pan-y}
+.mx-cover{position:absolute;left:50%;top:50%;width:var(--mx-cover);aspect-ratio:1;border-radius:10px;transform:translate(-50%,-50%);filter:brightness(.55);opacity:0;box-shadow:0 22px 48px rgba(0,0,0,.55);transition:transform .38s ease,filter .38s ease,opacity .38s ease;will-change:transform}
 .mx-cover>img{width:100%;height:100%;display:block;object-fit:cover;border-radius:10px;background:#14141E}
 .mx-cover-shade{display:none;position:absolute;inset:0;border-radius:10px;background:linear-gradient(180deg,rgba(0,0,0,.10) 40%,rgba(0,0,0,.74));pointer-events:none}
 .mx-cover.current .mx-cover-shade{display:block}
@@ -187,11 +197,11 @@
 .mx-cover-fav{display:none;position:absolute;top:6px;right:6px;width:38px;height:38px;border:0;background:transparent;color:#FFFFFF;align-items:center;justify-content:center;cursor:pointer;filter:drop-shadow(0 1px 5px rgba(0,0,0,.6))}
 .mx-cover.current .mx-cover-fav{display:flex}
 .mx-cover-fav.active{color:#FFBE0B}
-.mx-wave-row{display:flex;align-items:center;gap:10px;padding:72px 20px 0}
+.mx-wave-row{display:flex;flex:none;align-items:center;gap:10px;padding:72px 20px 0}
 #mx-time-cur,#mx-time-rem{font-size:12px;font-weight:700;color:rgba(240,244,255,.85);font-variant-numeric:tabular-nums;min-width:32px}
 #mx-time-rem{text-align:right;color:rgba(240,244,255,.55)}
 #mx-wave{flex:1;min-width:0;height:38px;display:block;touch-action:none;outline:none;cursor:pointer}
-.mx-transport{display:flex;align-items:center;justify-content:center;gap:24px;padding:30px 0 4px}
+.mx-transport{display:flex;flex:none;align-items:center;justify-content:center;gap:24px;padding:30px 0 4px}
 .mx-tbtn{position:relative;width:46px;height:46px;border:0;background:transparent;color:#FFFFFF;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:transform .15s ease,color .15s ease}
 .mx-tbtn:active{transform:scale(.88)}
 #mx-shuffle-btn,#mx-repeat-btn{color:rgba(255,255,255,.82)}
@@ -202,7 +212,7 @@
 #mx-play-btn:active{transform:scale(.94)}
 #mx-play-btn.is-buffering:after{content:"";position:absolute;inset:-8px;border-radius:50%;border:3px solid rgba(255,255,255,.16);border-top-color:#FFBE0B;animation:mx-spin .9s linear infinite}
 @keyframes mx-spin{to{transform:rotate(360deg)}}
-#mx-list{padding:18px 20px 6px}
+#mx-list{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:18px 20px 6px}
 #mx-list.hidden{display:none}
 .mx-row{width:100%;display:flex;align-items:center;gap:12px;padding:11px 0;border:0;border-bottom:1px solid rgba(255,255,255,.08);background:transparent;color:#FFFFFF;font:inherit;text-align:left;cursor:pointer}
 .mx-row-num{width:22px;flex:none;text-align:center;font-size:13px;font-weight:700;color:rgba(240,244,255,.55);font-variant-numeric:tabular-nums}
@@ -2155,7 +2165,7 @@
         else if (!thumbnailTelemetryTimer) thumbnailTelemetryTimer=setTimeout(flushThumbnailTelemetry,700);
       };
       window.onNativeFileThumbnail = function (filePath, thumbnailUrl) {
-        if (!thumbnailUrl) return;
+        if (!thumbnailUrl || String(thumbnailUrl).includes('music-placeholder')) return;
         const safePath = String(filePath || '');
         // Retain startup-prewarmed thumbnails in the in-memory model for instant Library paint.
         if (safePath) {
@@ -2163,7 +2173,7 @@
           [state.library, state.libraryScanBuffer].forEach((items) => {
             if (!Array.isArray(items)) return;
             const item = items.find((entry) => entry.filePath === safePath);
-            if (item && !item.thumbnailUrl) { item.thumbnailUrl = thumbnailUrl; updated = true; }
+            if (item && !libraryArtworkUrl(item)) { item.thumbnailUrl = thumbnailUrl; updated = true; }
           });
           if (updated) {
             state.libraryDataRevision++;
@@ -2243,6 +2253,59 @@
         if (!state.library.length) $('library-items-container').innerHTML = '<div class="surface-card rounded-3xl p-8 text-center text-xs text-app-secondary col-span-full">Scanning device media…</div>';
       };
 
+      // Real artwork URL for a library item, or '' when the item has none.
+      // The legacy teal waveform placeholder (music-placeholder) counts as
+      // "no artwork" everywhere in the UI and must never be rendered.
+      function libraryArtworkUrl(item) {
+        const url = item && item.thumbnailUrl ? String(item.thumbnailUrl).trim() : '';
+        if (!url || url.includes('music-placeholder')) return '';
+        // The statue fallback baked into older snapshots is not real artwork:
+        // it must never outrank or block a file's own thumbnail.
+        if (url === MX_ART_PLACEHOLDER) return '';
+        return url;
+      }
+
+      // Small type badge overlaid on a Library thumbnail so music vs video
+      // is recognisable from the image itself: dark translucent chip,
+      // bottom-left, white inline-SVG icon (play triangle / music note).
+      function libraryTypeBadge(type, small) {
+        if (type !== 'audio' && type !== 'video') return '';
+        const box = small ? 'w-[18px] h-[18px] rounded-[5px] bottom-1 left-1' : 'w-5 h-5 rounded-md bottom-1.5 left-1.5';
+        const icon = type === 'audio'
+          ? '<svg viewBox="0 0 24 24" width="' + (small ? 10 : 11) + '" height="' + (small ? 10 : 11) + '" fill="#fff" aria-hidden="true"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>'
+          : '<svg viewBox="0 0 24 24" width="' + (small ? 10 : 11) + '" height="' + (small ? 10 : 11) + '" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+        return '<span class="absolute z-10 ' + box + ' bg-black/60 flex items-center justify-center pointer-events-none" aria-hidden="true">' + icon + '</span>';
+      }
+
+      // The native scan is multi-pass (downloads pass, then MediaStore video,
+      // then audio), so the same file path can be delivered more than once
+      // with different metadata. Collapse duplicates by file path, keeping
+      // the entry with real artwork / a duration and filling any gaps in it
+      // from the duplicate.
+      function dedupeLibraryItems(items) {
+        if (!Array.isArray(items)) return items;
+        const byPath = new Map();
+        const result = [];
+        items.forEach((item) => {
+          const key = item && item.filePath ? String(item.filePath) : '';
+          if (!key) { result.push(item); return; }
+          const existing = byPath.get(key);
+          if (!existing) { byPath.set(key, item); result.push(item); return; }
+          const score = (entry) => (libraryArtworkUrl(entry) ? 2 : 0) + (entry.duration ? 1 : 0);
+          const winner = score(item) > score(existing) ? item : existing;
+          const loser = winner === item ? existing : item;
+          const merged = { ...loser, ...winner };
+          ['thumbnailUrl', 'duration', 'size', 'resolution', 'format', 'fileUri', 'title', 'dateAdded', 'dominantColor'].forEach((field) => {
+            if (merged[field] === undefined || merged[field] === null || merged[field] === '') merged[field] = loser[field];
+          });
+          if (!libraryArtworkUrl(merged) && libraryArtworkUrl(loser)) merged.thumbnailUrl = loser.thumbnailUrl;
+          const at = result.indexOf(existing);
+          if (at >= 0) result[at] = merged;
+          byPath.set(key, merged);
+        });
+        return result;
+      }
+
       window.onNativeLibraryChunk = function (chunk, isFinal) {
         console.log('[JET-Library] onNativeLibraryChunk:', chunk?.length, 'isFinal=', isFinal);
         if (!Array.isArray(chunk)) {
@@ -2251,9 +2314,10 @@
         }
         const mapped = chunk.map((item) => ({
           ...item,
-          thumbnailUrl: item.type === 'audio'
-            ? (item.thumbnailUrl && item.thumbnailUrl.trim() ? item.thumbnailUrl : MX_ART_PLACEHOLDER)
-            : item.thumbnailUrl,
+          // Keep only REAL artwork in the model (renderers apply the statue
+          // fallback at paint time). Baking the placeholder in here made it
+          // indistinguishable from real art and blocked late thumbnails.
+          thumbnailUrl: libraryArtworkUrl(item),
           color: item.type === 'audio' ? 'from-emerald-500 to-teal-700'
             : item.type === 'document' ? 'from-amber-500 to-orange-700'
             : 'from-blue-500 to-indigo-700'
@@ -2271,6 +2335,7 @@
           });
         }
         state.libraryScanBuffer.push(...mapped);
+        state.libraryScanBuffer = dedupeLibraryItems(state.libraryScanBuffer);
         // Keep All in one chronological order while scan batches are still arriving.
         // Audio is queried after video, so without this merge every audio row temporarily
         // appears at the bottom until the final callback.
@@ -2405,7 +2470,10 @@
           .filter((f) => f.group === 'music' && f.compact)
           .map((f) => renderFormatRow(f, false)).join('');
         $('compact-video-list').innerHTML = state.formats
-          .filter((f) => f.group === 'video' && f.compact && state.videoStreamsReady && f.available)
+          // 2K/4K belong in the default sheet whenever they are available for
+          // the video; do not gate them on the per-row compact flag (that flag
+          // alone kept them hidden under "More formats").
+          .filter((f) => f.group === 'video' && state.videoStreamsReady && f.available && (f.compact || f.id === 'vid-2k' || f.id === 'vid-4k'))
           .map((f) => renderFormatRow(f, false)).join('');
         $('full-music-list').innerHTML = state.formats
           .filter((f) => f.group === 'music')
@@ -2749,17 +2817,14 @@
         renderLibrary(); renderDownloads(); showToast('File renamed');
       };
 
+      // Square artwork block (rounded rectangle, image fills the box).
+      // Kept under the legacy function name: existing call sites and the
+      // onNativeFileThumbnail patcher locate/replace this element by its
+      // relative + size classes. No disc, rings or center dot anymore;
+      // missing art falls back to the statue placeholder.
       function vinylDiscMarkup(artUrl, sizeClass = 'w-20 h-20') {
-        const art = artUrl
-          ? `<img src="${artUrl}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${MX_ART_PLACEHOLDER}'" class="absolute inset-0 w-full h-full rounded-full object-cover">`
-          : `<div class="w-full h-full flex items-center justify-center bg-[#343945]"><i data-lucide="music-2" class="w-7 h-7 text-white"></i></div>`;
-        return `<div class="relative ${sizeClass} rounded-full bg-[#111318] border-[4px] border-[#292D35] shadow-xl flex items-center justify-center overflow-hidden">
-          ${art}<div class="absolute inset-[8%] rounded-full border border-white/20 pointer-events-none"></div>
-          <div class="absolute inset-[17%] rounded-full border border-black/30 pointer-events-none"></div>
-          <div class="absolute inset-[23%] rounded-full border border-white/10 pointer-events-none"></div>
-          <div class="absolute inset-[28%] rounded-full border border-white/10 pointer-events-none"></div>
-          <span class="absolute w-[18%] h-[18%] rounded-full bg-[#171A20] border-2 border-white/25 shadow-inner z-10"></span>
-        </div>`;
+        const art = artUrl && !String(artUrl).includes('music-placeholder') ? artUrl : MX_ART_PLACEHOLDER;
+        return `<div class="relative ${sizeClass} rounded-xl overflow-hidden bg-[#141923] shrink-0"><img src="${art}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${MX_ART_PLACEHOLDER}'" class="absolute inset-0 w-full h-full object-cover"></div>`;
       }
 
       let libraryThumbnailObserver = null;
@@ -2865,7 +2930,7 @@
         const filterKey = state.libraryDataRevision + '|' + state.libFilter + '|' + state.libSearch;
         if (libraryFilteredCacheKey !== filterKey) {
           const query = state.libSearch.trim().toLocaleLowerCase();
-          libraryFilteredCache = state.library.filter((item) =>
+          libraryFilteredCache = dedupeLibraryItems(state.library).filter((item) =>
             (state.libFilter === 'all' || item.type === state.libFilter) &&
             (!query || String(item.title || '').toLocaleLowerCase().includes(query))
           );
@@ -2890,7 +2955,7 @@
         }
         container.dataset.renderKey = renderKey;
         const generation = ++libraryRenderGeneration;
-        container.className = state.libView === 'grid' ? 'grid gap-1' : 'space-y-1';
+        container.className = state.libView === 'grid' ? 'grid gap-1 items-start' : 'space-y-1';
         container.style.gridTemplateColumns = state.libView === 'grid' ? 'repeat(' + state.libraryGridColumns + ', minmax(0, 1fr))' : '';
 
         if (filtered.length === 0) {
@@ -2899,16 +2964,84 @@
           return;
         }
 
+        // Sectioned grid: group the filtered items into Videos / Music /
+        // Other sections (in that order, preserving the existing order
+        // within each section) so every grid row holds same-shaped cards —
+        // half-width 16:9 videos, square music cards, 4:3 documents — and a
+        // long video collection no longer means endless full-width rows.
+        // A specific filter tab yields a single section and no header.
+        // The list view keeps the flat filtered order and no headers.
+        const sectionDefs = [
+          { key: 'video', label: 'Videos', match: (entry) => entry.type === 'video' },
+          { key: 'audio', label: 'Music', match: (entry) => entry.type === 'audio' },
+          { key: 'other', label: 'Other', match: (entry) => entry.type !== 'video' && entry.type !== 'audio' }
+        ];
+        const showSectionHeaders = state.libView === 'grid' && state.libFilter === 'all';
+        let orderedItems = filtered;
+        const sectionHeaderBefore = new Map();
+        const loneAudioItems = new Set();
+        if (state.libView === 'grid') {
+          const sections = sectionDefs
+            .map((def) => ({ ...def, items: filtered.filter(def.match) }))
+            .filter((section) => section.items.length > 0);
+          orderedItems = sections.flatMap((section) => section.items);
+          if (showSectionHeaders) {
+            sections.forEach((section, sectionIndex) => {
+              sectionHeaderBefore.set(section.items[0], `
+              <div class="flex items-baseline gap-2 px-0.5 ${sectionIndex === 0 ? 'pt-1' : 'pt-3'} pb-1" style="grid-column:1/-1">
+                <span class="text-[11px] font-extrabold uppercase tracking-wider text-app-secondary">${section.label}</span>
+                <span class="text-[10px] font-bold text-app-muted tabular-nums">${section.items.length}</span>
+              </div>`);
+            });
+          }
+          // Lone-audio rule, scoped to the Music section: music cards fill
+          // rows of state.libraryGridColumns, so only the section's last row
+          // can be partial; a music card left alone in it renders as a
+          // full-width horizontal card instead of a half-empty row.
+          const columns = Math.max(1, Number(state.libraryGridColumns) || 2);
+          const musicSection = sections.find((section) => section.key === 'audio');
+          if (musicSection) {
+            let rowPending = 0;
+            let lastItem = null;
+            musicSection.items.forEach((entry) => {
+              rowPending++;
+              lastItem = entry;
+              if (rowPending >= columns) rowPending = 0;
+            });
+            if (rowPending === 1 && lastItem) loneAudioItems.add(lastItem);
+          }
+        }
+
         const renderItem = (item, index) => {
           const icon = item.type === 'audio' ? 'music' : item.type === 'document' ? 'file-text' : 'play';
           const accent = /^#[0-9A-Fa-f]{6}$/.test(item.dominantColor || '') ? item.dominantColor : '#20242E';
           const audioBackground = 'background:linear-gradient(135deg,' + accent + ' 0%,#171A20 78%)';
           if (state.libView === 'grid') {
+            if (loneAudioItems.has(item)) {
+              return `
+              <div data-play-title="${item.title}" data-file-path="${item.filePath || ''}" data-file-uri="${item.fileUri || ''}" data-media-type="${item.type || 'video'}"
+                class="surface-card rounded-2xl p-3 flex items-center gap-3 cursor-pointer active:scale-[0.99] transition min-w-0 library-card-wide">
+                <div class="relative w-24 h-24 rounded-2xl text-white flex items-center justify-center shrink-0 overflow-hidden" style="${audioBackground}">
+                  <img data-library-thumbnail src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover bg-[#141923]">
+                  ${libraryTypeBadge(item.type, true)}
+                </div>
+                <div class="flex-1 min-w-0">
+                  <p class="text-xs font-bold text-app-text truncate">${item.title}</p>
+                  <p class="mt-1 flex items-center gap-1.5 text-[11px] text-app-secondary truncate tabular-nums">
+                    <span class="shrink-0">🎵</span>
+                    <span class="truncate">${item.duration || item.format || 'Media'} ${item.size ? ' | ' + item.size : ''}${item.resolution ? ' | ' + item.resolution : ''}</span>
+                  </p>
+                </div>
+                <button type="button" data-lib-menu="${item.filePath || ''}" aria-label="More options" class="w-8 h-8 rounded-xl bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><i data-lucide="more-vertical" class="w-4 h-4"></i></button>
+              </div>
+              `;
+            }
             return `
               <div data-play-title="${item.title}" data-file-path="${item.filePath || ''}" data-file-uri="${item.fileUri || ''}" data-media-type="${item.type || 'video'}"
                 class="surface-card rounded-xl overflow-hidden cursor-pointer active:scale-[0.98] transition min-w-0">
-                <div class="relative library-thumb-frame w-full bg-[#141923] flex items-center justify-center text-white overflow-hidden" style="${item.type === 'audio' ? audioBackground : 'background-color:' + (item.type === 'document' ? '#1A202C' : '#141923')}">
-                  ${item.type === 'audio' ? vinylDiscMarkup(item.thumbnailUrl, 'w-20 h-20') : item.thumbnailUrl ? `<img src="${item.thumbnailUrl}" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover bg-[#141923]">` : (libraryInitialThumbnailMode && index < 30 && (item.type || 'video') === 'video' ? '' : `<div class="w-9 h-9 rounded-full bg-black/35 flex items-center justify-center"><i data-lucide="${icon}" class="w-4 h-4"></i></div>`)}
+                <div class="relative library-thumb-frame ${item.type === 'audio' ? 'library-thumb-square' : item.type === 'video' ? 'library-thumb-wide' : ''} w-full bg-[#141923] flex items-center justify-center text-white overflow-hidden" style="${item.type === 'audio' ? audioBackground : 'background-color:' + (item.type === 'document' ? '#1A202C' : '#141923')}">
+                  ${item.type === 'audio' ? `<img data-library-thumbnail src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover bg-[#141923]">` : `<img src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover bg-[#141923]">`}
+                  ${libraryTypeBadge(item.type, false)}
                   <span class="absolute z-10 bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-bold tabular-nums text-white">${item.duration}</span>
                 </div>
                 <div class="p-1.5 flex items-center gap-1 min-w-0">
@@ -2927,8 +3060,9 @@
           return `
             <div data-play-title="${item.title}" data-file-path="${item.filePath || ''}" data-file-uri="${item.fileUri || ''}" data-media-type="${item.type || 'video'}"
               class="surface-card rounded-2xl p-3 flex items-center gap-3 cursor-pointer active:scale-[0.99] transition">
-              <div class="${item.type === 'audio' ? 'w-16 h-16 rounded-2xl' : 'relative library-thumb-frame w-20 aspect-video rounded-xl'} ${item.type === 'audio' ? '' : 'bg-[#141923]'} text-white flex items-center justify-center shrink-0 overflow-hidden" style="${item.type === 'audio' ? audioBackground : 'background-color:' + (item.type === 'document' ? '#1A202C' : '#141923')}">
-                ${item.type === 'audio' ? vinylDiscMarkup(item.thumbnailUrl, 'w-14 h-14') : item.thumbnailUrl ? `<img src="${item.thumbnailUrl}" alt="" loading="lazy" decoding="async" class="w-full h-full object-cover bg-[#141923]">` : (libraryInitialThumbnailMode && index < 30 && (item.type || 'video') === 'video' ? '' : `<i data-lucide="${icon}" class="w-5 h-5"></i>`)}
+              <div class="${item.type === 'audio' ? 'relative w-16 h-16 rounded-2xl' : 'relative library-thumb-frame library-thumb-wide w-20 aspect-video rounded-xl'} ${item.type === 'audio' ? '' : 'bg-[#141923]'} text-white flex items-center justify-center shrink-0 overflow-hidden" style="${item.type === 'audio' ? audioBackground : 'background-color:' + (item.type === 'document' ? '#1A202C' : '#141923')}">
+                ${item.type === 'audio' ? `<img data-library-thumbnail src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover bg-[#141923]">` : `<img src="${libraryArtworkUrl(item) || MX_ART_PLACEHOLDER}" alt="" loading="lazy" decoding="async" class="w-full h-full object-cover bg-[#141923]">`}
+                ${libraryTypeBadge(item.type, true)}
               </div>
               <div class="flex-1 min-w-0">
                 <p class="text-xs font-bold text-app-text truncate">${item.title}</p>
@@ -2944,17 +3078,21 @@
         // Keep only the first 30 cards in the DOM. Add the next 30 only when the
         // user approaches the end of the visible batch; this avoids thousands of
         // hidden nodes and repeated full-container scans during long scrolls.
-        const initialBatchSize = Math.min(30, filtered.length);
+        const initialBatchSize = Math.min(30, orderedItems.length);
+        // Section headers ride along with the first item of their section,
+        // so the initial batch and every reveal batch emit each header
+        // exactly once, whenever that item is rendered.
+        const renderEntry = (item, index) => (sectionHeaderBefore.get(item) || '') + renderItem(item, index);
         const templateStartedAt = performance.now();
-        const firstBatchHtml = filtered.slice(0, initialBatchSize).map((item, index) => renderItem(item, index)).join('');
+        const firstBatchHtml = orderedItems.slice(0, initialBatchSize).map((item, index) => renderEntry(item, index)).join('');
         const templateMs = performance.now() - templateStartedAt;
         const domStartedAt = performance.now();
         container.innerHTML = firstBatchHtml;
-        libraryPendingItems = filtered;
+        libraryPendingItems = orderedItems;
         libraryPendingOffset = initialBatchSize;
         libraryPendingGeneration = generation;
-        libraryPendingRenderItem = renderItem;
-        if (libraryPendingOffset < filtered.length) {
+        libraryPendingRenderItem = renderEntry;
+        if (libraryPendingOffset < orderedItems.length) {
           const sentinel = document.createElement('div');
           sentinel.dataset.libraryRevealSentinel = 'true';
           sentinel.setAttribute('aria-hidden', 'true');
@@ -3278,13 +3416,13 @@
         mxCoverEls.forEach((el,i)=>{const item=mxQueue[i];if(!item)return;const isCur=i===cur;const t=el.querySelector('.mx-cover-title'),a=el.querySelector('.mx-cover-artist');
           if(t)t.textContent=isCur?(mxState.title||item.title||'Unknown track'):(item.title||'Unknown track');
           if(a)a.textContent=isCur?(mxState.subtitle||source):source;});
-        const curEl=mxCoverEls[cur];if(curEl&&mxArtSrc){const img=curEl.querySelector('img');if(img&&img.getAttribute('src')!==mxArtSrc)img.src=mxArtSrc;}
+        const curEl=mxCoverEls[cur];if(curEl&&mxArtSrc&&mxArtSrc!==MX_ART_FALLBACK){const img=curEl.querySelector('img');if(img&&img.getAttribute('src')!==mxArtSrc)img.src=mxArtSrc;}
       }
       function mxGoToIndex(i){if(i<0||i>=mxQueue.length)return;if(i===Number(mxState.currentIndex||0))return;window.JetAndroid?.musicPlayIndex?.(i);}
       function mxRenderCarousel(){
         const cur=Number(mxState.currentIndex||0);const source=String(mxState.source||'Library');
         if(!mxQueue.length){mxCarousel.innerHTML='<div class="mx-cover current"><img src="'+MX_ART_FALLBACK+'" alt=""><div class="mx-cover-shade"></div><div class="mx-cover-meta"><div class="mx-cover-title">Not Playing</div><div class="mx-cover-artist">Choose an audio file from Library or Downloads</div></div></div>';}
-        else{mxCarousel.innerHTML=mxQueue.map((item,i)=>{const isCur=i===cur;const src=isCur&&mxArtSrc?mxArtSrc:(item.artworkUri||MX_ART_FALLBACK);const title=isCur?(mxState.title||item.title||'Unknown track'):(item.title||'Unknown track');const artist=isCur?(mxState.subtitle||source):source;
+        else{mxCarousel.innerHTML=mxQueue.map((item,i)=>{const isCur=i===cur;const src=isCur&&mxArtSrc&&mxArtSrc!==MX_ART_FALLBACK?mxArtSrc:(item.artworkUri||MX_ART_FALLBACK);const title=isCur?(mxState.title||item.title||'Unknown track'):(item.title||'Unknown track');const artist=isCur?(mxState.subtitle||source):source;
           return '<div class="mx-cover" data-mx-i="'+i+'"><img src="'+mxEsc(src)+'" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=\''+MX_ART_FALLBACK+'\'"><div class="mx-cover-shade"></div><button class="mx-cover-fav" type="button" aria-label="Favorite track"></button><div class="mx-cover-meta"><div class="mx-cover-title">'+mxEsc(title)+'</div><div class="mx-cover-artist">'+mxEsc(artist)+'</div></div></div>';}).join('');}
         mxCoverEls=Array.from(mxCarousel.querySelectorAll('.mx-cover'));
         mxCoverEls.forEach((el,i)=>{el.addEventListener('click',ev=>{if(ev.target.closest('.mx-cover-fav'))return;if(mxDragMoved){mxDragMoved=false;return;}mxGoToIndex(i);});const fb=el.querySelector('.mx-cover-fav');if(fb)fb.addEventListener('click',e=>{e.stopPropagation();if(i===Number(mxState.currentIndex||0))mxToggleFav();});});
@@ -3303,7 +3441,7 @@
       function mxToggleFav(){mxFav=!mxFav;mxSetFavUi();try{localStorage.setItem('jet-favorite:'+(mxState.filePath||mxState.title||''),mxFav?'1':'0');}catch(_){}}
       function mxSetArtwork(uri){const src=String(uri||'').trim();const show=src||MX_ART_FALLBACK;if(show===mxArtSrc)return;mxArtSrc=show;$('mx-bg').src=show;$('mx-mini-art').src=show;const cur=mxCarousel.querySelector('.mx-cover.current img');if(cur&&cur.src!==show)cur.src=show;}
       function mxApplyState(s){if(!s||typeof s!=='object')return;const prevPath=mxState.filePath||'';const prevIndex=Number(mxState.currentIndex||0);mxState={...mxState,...s};const trackChanged=!!s.filePath&&s.filePath!==prevPath;const idxChanged=s.currentIndex!==undefined&&Number(s.currentIndex)!==prevIndex;
-        if(trackChanged){try{mxFav=localStorage.getItem('jet-favorite:'+s.filePath)==='1';}catch(_){mxFav=false;}mxHeights=mxWaveSeed(s.filePath);mxSetArtwork(s.artworkUri||'');}
+        if(trackChanged){try{mxFav=localStorage.getItem('jet-favorite:'+s.filePath)==='1';}catch(_){mxFav=false;}mxHeights=mxWaveSeed(s.filePath);mxSetArtwork(s.artworkUri||(mxQueue[Number(mxState.currentIndex||0)]||{}).artworkUri||'');}
         else if(s.artworkUri)mxSetArtwork(s.artworkUri);
         if(s.durationMs!==undefined){mxDur=Math.max(0,Number(s.durationMs)||0);}if(s.positionMs!==undefined&&!mxScrubbing){mxPos=Math.max(0,Number(s.positionMs)||0);mxUpdateSeekUi(mxPos);}
         $('mx-mini-title').textContent=s.title||mxState.title||'Not Playing';
