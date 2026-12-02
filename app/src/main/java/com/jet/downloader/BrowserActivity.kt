@@ -189,7 +189,22 @@ class BrowserActivity : AppCompatActivity() {
         (document.head || document.documentElement).appendChild(st);
       } catch (e) {}
     }
-    function decorate() { hidePivotBar(); decorateItems(); decorateWatch(); }
+    function syncWatchHeader() {
+      try {
+        var onWatch = location.pathname.indexOf('/watch') === 0;
+        var existing = document.getElementById('jet-watch-header-style');
+        if (onWatch) {
+          if (existing) return;
+          var st = document.createElement('style');
+          st.id = 'jet-watch-header-style';
+          st.textContent = 'ytm-header,ytmusic-header-renderer,ytmusic-nav-bar,ytm-app-banner,[data-app-banner],.app-banner{display:none !important} ytm-app,ytmusic-app{padding-top:0 !important}';
+          (document.head || document.documentElement).appendChild(st);
+        } else if (existing && existing.parentNode) {
+          existing.parentNode.removeChild(existing);
+        }
+      } catch (e) {}
+    }
+    function decorate() { hidePivotBar(); syncWatchHeader(); decorateItems(); decorateWatch(); }
     var pending = false;
     function schedule() {
       if (pending) return;

@@ -1,8 +1,10 @@
 {
-  "versionCode": 402,
-  "versionName": "0.9.59",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.59/app-universal-release.apk",
+  "versionCode": 403,
+  "versionName": "0.9.60",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.60/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.60 (versionCode 403)",
+    "Browser: YouTube's own header bar is hidden on the video watch page",
     "Bumped app version to 0.9.59 (versionCode 402)",
     "Home: removed the empty gap above the top tab bar",
     "Browser: removed the toolbar row — the tab bar is all you need",
