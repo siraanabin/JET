@@ -1,8 +1,12 @@
 {
-  "versionCode": 406,
-  "versionName": "0.9.63",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.63/app-universal-release.apk",
+  "versionCode": 407,
+  "versionName": "0.9.64",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.64/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.64 (versionCode 407)",
+    "YouTube's own header bar is now hidden on video pages",
+    "Watch page: the Download button now sits under the video title, SnapTube-style",
+    "Fix: the top tab bar and bottom navigation now stay fixed when swiping between tabs",
     "Bumped app version to 0.9.63 (versionCode 406)",
     "SnapTube-style tabs: YouTube and YT Music now live inside the app — drag left/right between Search, YouTube and Music",
     "Bumped app version to 0.9.62 (versionCode 405)",

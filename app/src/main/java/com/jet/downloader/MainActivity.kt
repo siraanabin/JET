@@ -148,10 +148,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 // ---- In-app browser panes (moved from the retired BrowserActivity) ----
-// The injected script is byte-for-byte the one the old browser activity
-// used: per-item download buttons on YouTube / YT Music, the floating
-// yellow watch-page pill, pivot-bar hiding and watch-header hiding. It
-// must never contain a '$' (Kotlin raw-string interpolation hazard).
+// The injected script descends from the one the old browser activity
+// used: per-item download buttons on YouTube / YT Music, an in-flow
+// SnapTube-style yellow Download button under the watch-page title,
+// pivot-bar hiding and watch-header hiding. It must never contain a
+// '$' (Kotlin raw-string interpolation hazard).
 private const val INJECT_DOWNLOAD_BUTTONS_JS = """
 (function () {
   try {
@@ -223,30 +224,14 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         } catch (e) {}
       }
     }
-    var watchLastTop = 0;
-    function setWatchBtnShown(btn, shown) {
-      if (shown) {
-        btn.style.transform = 'translateY(0)';
-        btn.style.opacity = '1';
-        btn.style.pointerEvents = 'auto';
-      } else {
-        btn.style.transform = 'translateY(90px)';
-        btn.style.opacity = '0';
-        btn.style.pointerEvents = 'none';
-      }
-    }
-    function onWatchScroll() {
-      try {
-        var btn = document.getElementById('jet-watch-dl');
-        if (!btn) return;
-        var se = document.scrollingElement || document.documentElement;
-        var top = se ? (se.scrollTop || 0) : (window.pageYOffset || 0);
-        if (top < 120) { setWatchBtnShown(btn, true); watchLastTop = top; return; }
-        if (top - watchLastTop > 8) { setWatchBtnShown(btn, false); watchLastTop = top; }
-        else if (watchLastTop - top > 8) { setWatchBtnShown(btn, true); watchLastTop = top; }
-      } catch (e) {}
-    }
-    document.addEventListener('scroll', onWatchScroll, true);
+    var WATCH_META_SELECTOR = [
+      'ytm-slim-video-metadata-renderer',
+      'ytm-video-metadata-renderer',
+      'ytm-slim-video-information-renderer',
+      'ytm-watch-metadata',
+      'ytmusic-slim-metadata-renderer'
+    ].join(',');
+    var WATCH_PLAYER_SELECTOR = '#movie_player,ytm-player,#player-container-id,.html5-video-player';
     function decorateWatch() {
       try {
         var legacy = document.querySelector('.jet-dl-watch');
@@ -257,23 +242,24 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
           return;
         }
         if (existing) return;
+        // SnapTube-style: an in-flow pill directly under the title /
+        // channel metadata block, so it scrolls away with the page.
+        // Fall back to right after the player when no metadata block
+        // is in the DOM yet; the next decorate pass retries otherwise.
+        var anchor = document.querySelector(WATCH_META_SELECTOR) || document.querySelector(WATCH_PLAYER_SELECTOR);
+        if (!anchor || !anchor.parentNode) return;
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.id = 'jet-watch-dl';
-        btn.textContent = '↓ Download';
+        btn.textContent = 'Download';
         btn.setAttribute('aria-label', 'Download this video with JET');
-        btn.style.cssText = 'position:fixed;left:16px;right:16px;bottom:18px;z-index:9999;height:52px;border-radius:999px;border:none;background:#FFD60A;color:#111;font-weight:800;font-size:17px;text-align:center;cursor:pointer;padding:0;box-shadow:0 6px 18px rgba(0,0,0,.45);transition:transform .22s ease,opacity .22s ease;transform:translateY(0);opacity:1;';
+        btn.style.cssText = 'display:block;width:calc(100% - 24px);margin:12px auto;height:48px;border-radius:999px;border:none;background:#FFD60A;color:#000;font-weight:700;font-size:16px;text-align:center;cursor:pointer;padding:0;';
         btn.addEventListener('click', function (ev) {
           try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
           try { if (window.JetBrowserDl) window.JetBrowserDl.download(location.href); } catch (e) {}
         }, true);
         btn.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
-        (document.body || document.documentElement).appendChild(btn);
-        try {
-          var se0 = document.scrollingElement || document.documentElement;
-          watchLastTop = se0 ? (se0.scrollTop || 0) : 0;
-        } catch (e) { watchLastTop = 0; }
-        setWatchBtnShown(btn, true);
+        anchor.parentNode.insertBefore(btn, anchor.nextSibling);
       } catch (e) {}
     }
     function hidePivotBar() {
@@ -285,22 +271,27 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         (document.head || document.documentElement).appendChild(st);
       } catch (e) {}
     }
+    var WATCH_HEADER_CSS = 'ytm-header,header,#header-bar,ytmusic-header-renderer,ytmusic-nav-bar,ytm-app-banner,[data-app-banner],.app-banner{display:none !important;visibility:hidden !important;height:0 !important;min-height:0 !important;max-height:0 !important;margin:0 !important;padding:0 !important;overflow:hidden !important} ytm-app,ytmusic-app,#page-manager,ytm-watch{padding-top:0 !important;margin-top:0 !important}';
     function syncWatchHeader() {
       try {
         var onWatch = location.pathname.indexOf('/watch') === 0;
         var existing = document.getElementById('jet-watch-header-style');
         if (onWatch) {
-          if (existing) return;
+          // Re-assert on every pass: YouTube SPA re-renders can drop
+          // the style element (or swap in a fresh head), and a stale
+          // copy with older rules must be replaced, not kept.
+          if (existing && existing.textContent === WATCH_HEADER_CSS) return;
+          if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
           var st = document.createElement('style');
           st.id = 'jet-watch-header-style';
-          st.textContent = 'ytm-header,ytmusic-header-renderer,ytmusic-nav-bar,ytm-app-banner,[data-app-banner],.app-banner{display:none !important} ytm-app,ytmusic-app{padding-top:0 !important}';
+          st.textContent = WATCH_HEADER_CSS;
           (document.head || document.documentElement).appendChild(st);
         } else if (existing && existing.parentNode) {
           existing.parentNode.removeChild(existing);
         }
       } catch (e) {}
     }
-    function decorate() { hidePivotBar(); syncWatchHeader(); decorateItems(); decorateWatch(); }
+    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); decorateItems(); decorateWatch(); }
     var pending = false;
     function schedule() {
       if (pending) return;
@@ -308,9 +299,22 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       setTimeout(function () { pending = false; try { decorate(); } catch (e) {} }, 400);
     }
     var observer = new MutationObserver(schedule);
+    var observedBody = null;
+    function ensureObserver() {
+      // YouTube SPA re-renders can replace document.body wholesale;
+      // an observer left watching the detached old body never fires
+      // again, so re-attach whenever the live body differs.
+      try {
+        if (document.body && document.body !== observedBody) {
+          observer.disconnect();
+          observer.observe(document.body, { childList: true, subtree: true });
+          observedBody = document.body;
+        }
+      } catch (e) {}
+    }
     function start() {
       try { decorate(); } catch (e) {}
-      try { if (document.body) observer.observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+      ensureObserver();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
@@ -971,10 +975,14 @@ class MainActivity : AppCompatActivity() {
 
         // Page-load progress for the browser panes, directly under the
         // tab row (pane 0 loads a local asset and never shows it).
+        // It is INVISIBLE (never GONE) when idle so its 3dp slot in the
+        // chrome column is permanent: showing/hiding it must never
+        // re-layout the column and shift the tab bar, pager or bottom
+        // nav when switching panes or loading a page.
         browserProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
-            visibility = View.GONE
+            visibility = View.INVISIBLE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
             runCatching { progressDrawable?.setTint(chromeAccent) }
         }
@@ -1876,7 +1884,7 @@ class MainActivity : AppCompatActivity() {
         pagerPage = page
         if (page != 0) ensureBrowserPane(page)
         if (page == 0 && ::browserProgressBar.isInitialized) {
-            browserProgressBar.visibility = View.GONE
+            browserProgressBar.visibility = View.INVISIBLE
         }
         updateBottomNavHighlight()
     }
@@ -2011,7 +2019,7 @@ class MainActivity : AppCompatActivity() {
                 if (pagerPage != paneIndex) return
                 browserProgressBar.progress = newProgress
                 browserProgressBar.visibility =
-                    if (newProgress in 1..99) View.VISIBLE else View.GONE
+                    if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
             }
         }
 
@@ -2024,7 +2032,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (pagerPage == paneIndex) browserProgressBar.visibility = View.GONE
+                if (pagerPage == paneIndex) browserProgressBar.visibility = View.INVISIBLE
                 injectBrowserDownloadButtons(wv, url)
             }
 
