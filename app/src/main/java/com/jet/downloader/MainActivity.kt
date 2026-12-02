@@ -3055,7 +3055,7 @@ v.pause();return false;
     }
 
     /** Resolve the page's best audio stream URL (NewPipe, as downloads do). */
-    private fun resolveAudioStreamUrl(pageUrl: String): String {
+    private suspend fun resolveAudioStreamUrl(pageUrl: String): String {
         val info = getOrFetchStreamInfo(pageUrl)
         val audio = info.audioStreams
             .filter { it.isUrl && it.format?.suffix.equals("m4a", ignoreCase = true) }
