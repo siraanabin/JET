@@ -1,8 +1,10 @@
 {
-  "versionCode": 395,
-  "versionName": "0.9.52",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.52/app-universal-release.apk",
+  "versionCode": 396,
+  "versionName": "0.9.53",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.53/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.53 (versionCode 396)",
+    "Library header redesigned: the search bar is now always visible and stretches across the header next to the title and file-count pill, with a new ⋮ menu beside it — choose Select or Select all to enter selection mode, where tapped videos and songs get a checkmark and a selection bar offers Rename (single file) and Delete (one or many files at once, with a single confirmation)",
     "Bumped app version to 0.9.52 (versionCode 395)",
     "Library video thumbnails are back to full-bleed cover fit (the card stays completely filled, sides of the frame cropped) instead of the letterboxed fit with blurred bands",
     "Bumped app version to 0.9.51 (versionCode 394)",

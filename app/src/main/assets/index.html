@@ -136,10 +136,54 @@
       height: 17px;
       background-color: var(--lib-surface);
     }
-    .lib-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-    .lib-title-group { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-    .lib-title { font-size: 25px; font-weight: 800; letter-spacing: -0.5px; line-height: 1.1; color: var(--lib-text); }
-    .lib-subtitle-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .lib-top-row { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+    .lib-top-row .lib-title { flex-shrink: 0; }
+    .lib-top-row .lib-scan-pill { flex-shrink: 0; }
+    .lib-top-row .lib-search-box { flex: 1 1 auto; min-width: 0; }
+    .lib-title { font-size: 22px; font-weight: 800; letter-spacing: -0.5px; line-height: 1.1; color: var(--lib-text); }
+    .lib-subtitle-line { display: flex; align-items: center; gap: 5px; min-width: 0; margin-bottom: 8px; }
+    .lib-menu-anchor { position: relative; flex-shrink: 0; }
+    .lib-menu {
+      position: absolute; top: calc(100% + 6px); right: 0; min-width: 168px; z-index: 40;
+      background-color: var(--lib-surface); border: 1px solid var(--lib-border);
+      border-radius: 14px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28);
+      padding: 5px; display: none;
+    }
+    .lib-menu.open { display: block; }
+    .lib-menu-item {
+      display: flex; width: 100%; align-items: center; gap: 8px;
+      padding: 9px 10px; border: none; background: transparent; border-radius: 9px;
+      color: var(--lib-text); font-size: 13px; font-weight: 600; cursor: pointer;
+      font-family: inherit; text-align: left;
+    }
+    .lib-menu-item:active { background-color: var(--lib-subtle); }
+    .lib-select-bar {
+      display: none; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 12px; background-color: var(--lib-pill); border-bottom: 1px solid var(--lib-border);
+    }
+    .lib-select-bar.visible { display: flex; }
+    .lib-select-count { font-size: 12.5px; font-weight: 700; color: var(--lib-text); white-space: nowrap; }
+    .lib-select-actions { display: flex; align-items: center; gap: 6px; }
+    .lib-select-btn {
+      height: 30px; padding: 0 12px; border-radius: 999px;
+      border: 1px solid var(--lib-border); background-color: var(--lib-surface);
+      color: var(--lib-text); font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
+    }
+    .lib-select-btn.danger { background-color: #dc2626; border-color: #dc2626; color: #ffffff; }
+    .lib-select-btn:disabled { opacity: 0.45; cursor: default; }
+    .lib-select-close {
+      width: 30px; height: 30px; border-radius: 999px; border: 1px solid var(--lib-border);
+      background-color: var(--lib-surface); color: var(--lib-secondary);
+      font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+    }
+    .lib-card.lib-selected { box-shadow: inset 0 0 0 2.5px var(--lib-accent); }
+    .lib-check {
+      position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 999px;
+      background-color: var(--lib-accent); color: #ffffff; display: none;
+      align-items: center; justify-content: center; z-index: 3;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); pointer-events: none;
+    }
+    .lib-card.lib-selected .lib-check { display: inline-flex; }
     .lib-accent-dot { width: 6px; height: 6px; border-radius: 999px; background-color: var(--lib-accent); flex-shrink: 0; }
     .lib-subtitle { font-size: 12px; font-weight: 500; color: var(--lib-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lib-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
@@ -161,8 +205,6 @@
       transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
     }
     .lib-tool-btn.active { background-color: var(--lib-pill); color: var(--lib-accent); }
-    .lib-search-wrap { max-height: 0; opacity: 0; overflow: hidden; margin-bottom: 0; transition: max-height 0.22s ease, opacity 0.18s ease, margin-bottom 0.22s ease; }
-    .lib-search-wrap.open { max-height: 44px; opacity: 1; margin-bottom: 8px; }
     .lib-search-box { position: relative; display: flex; align-items: center; }
     .lib-search-icon { position: absolute; left: 11px; color: var(--lib-muted); pointer-events: none; display: flex; align-items: center; }
     .lib-search-input {
@@ -688,31 +730,31 @@
       <section id="screen-library" class="hidden screen-fade">
         <header class="lib-header">
           <div class="lib-top-row">
-            <div class="lib-title-group">
-              <h1 class="lib-title">Library</h1>
-              <div class="lib-subtitle-line">
-                <span class="lib-accent-dot"></span>
-                <p id="library-location-label" class="lib-subtitle">Scanning device media…</p>
-              </div>
-            </div>
-            <div class="lib-actions">
-              <button id="refresh-library-btn" type="button" class="lib-scan-pill" aria-label="Scan library">
-                <svg id="lib-scan-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
-                <span id="library-item-count" class="tabular-nums">0 files</span>
-              </button>
-              <button id="lib-search-btn" type="button" class="lib-tool-btn" aria-label="Toggle search">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-              </button>
-            </div>
-          </div>
-          <div class="lib-search-wrap" id="lib-search-wrap">
+            <h1 class="lib-title">Library</h1>
+            <button id="refresh-library-btn" type="button" class="lib-scan-pill" aria-label="Scan library">
+              <svg id="lib-scan-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
+              <span id="library-item-count" class="tabular-nums">0 files</span>
+            </button>
             <div class="lib-search-box">
               <span class="lib-search-icon">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
               </span>
-              <input id="library-search" type="text" class="lib-search-input" placeholder="Search by title, album, or type (video, audio)...">
+              <input id="library-search" type="text" class="lib-search-input" placeholder="Search">
               <button id="lib-search-clear" type="button" class="lib-search-clear" aria-label="Clear search">✕</button>
             </div>
+            <div class="lib-menu-anchor">
+              <button id="lib-menu-btn" type="button" class="lib-tool-btn" aria-label="Library menu" aria-haspopup="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="12" cy="19" r="1.8"></circle></svg>
+              </button>
+              <div class="lib-menu" id="lib-menu" role="menu">
+                <button type="button" class="lib-menu-item" id="lib-menu-select">Select</button>
+                <button type="button" class="lib-menu-item" id="lib-menu-select-all">Select all</button>
+              </div>
+            </div>
+          </div>
+          <div class="lib-subtitle-line">
+            <span class="lib-accent-dot"></span>
+            <p id="library-location-label" class="lib-subtitle">Scanning device media…</p>
           </div>
           <nav class="lib-tabs" aria-label="Media filter tabs">
             <button type="button" class="lib-tab active" data-lib-tab="ALL">ALL</button>
@@ -721,6 +763,15 @@
             <button type="button" class="lib-tab" data-lib-tab="ALBUM">ALBUM</button>
           </nav>
         </header>
+
+        <div class="lib-select-bar" id="lib-select-bar">
+          <span class="lib-select-count" id="lib-select-count">0 selected</span>
+          <div class="lib-select-actions">
+            <button type="button" class="lib-select-btn" id="lib-select-rename" disabled>Rename</button>
+            <button type="button" class="lib-select-btn danger" id="lib-select-delete" disabled>Delete</button>
+            <button type="button" class="lib-select-close" id="lib-select-exit" aria-label="Exit selection mode">✕</button>
+          </div>
+        </div>
 
         <div class="lib-album-bar" id="lib-album-bar">
           <div><strong id="lib-album-bar-title">Album</strong><span class="lib-meta" id="lib-album-bar-count"></span></div>
@@ -2932,7 +2983,7 @@
       });
 
       // Library Screen
-      let pendingLibraryRename = null, pendingLibraryDelete = null;
+      let pendingLibraryRename = null, pendingLibraryDelete = null, pendingLibraryDeleteBatch = null;
       function closeLibraryModal(id) { $(id).classList.add('hidden'); }
       function openLibraryRenameModal(filePath, displayName) {
         if (!filePath || !hasAndroid()) return;
@@ -2946,7 +2997,17 @@
       function openLibraryDeleteModal(filePath, displayName) {
         if (!filePath || !hasAndroid()) return;
         pendingLibraryDelete = { filePath };
+        pendingLibraryDeleteBatch = null;
         $('library-delete-filename').textContent = String(displayName || filePath.split('/').pop() || 'Selected file');
+        $('library-delete-modal').classList.remove('hidden');
+      }
+      // Batch variant of the delete confirmation: one confirm step, then
+      // the same per-file native delete call the single flow uses.
+      function openLibraryBatchDeleteModal(filePaths) {
+        if (!Array.isArray(filePaths) || !filePaths.length || !hasAndroid()) return;
+        pendingLibraryDelete = null;
+        pendingLibraryDeleteBatch = filePaths.slice();
+        $('library-delete-filename').textContent = filePaths.length + ' selected files';
         $('library-delete-modal').classList.remove('hidden');
       }
       function handleLibraryAction(action, filePath) {
@@ -2965,7 +3026,16 @@
         window.JetAndroid.renameLibraryFile(path, cleanBase + extension);
       }
       function submitLibraryDelete() {
-        if (!pendingLibraryDelete || !window.JetAndroid || !window.JetAndroid.deleteLibraryFile) return;
+        if (!window.JetAndroid || !window.JetAndroid.deleteLibraryFile) return;
+        if (pendingLibraryDeleteBatch && pendingLibraryDeleteBatch.length) {
+          const paths = pendingLibraryDeleteBatch.slice();
+          pendingLibraryDeleteBatch = null; pendingLibraryDelete = null;
+          closeLibraryModal('library-delete-modal');
+          paths.forEach((path) => window.JetAndroid.deleteLibraryFile(path));
+          if (typeof libExitSelectMode === 'function') libExitSelectMode();
+          return;
+        }
+        if (!pendingLibraryDelete) return;
         const path = pendingLibraryDelete.filePath; closeLibraryModal('library-delete-modal'); pendingLibraryDelete = null;
         window.JetAndroid.deleteLibraryFile(path);
       }
@@ -2974,11 +3044,11 @@
       $('library-rename-save').addEventListener('click', submitLibraryRename);
       $('library-rename-input').addEventListener('keydown', (event) => { if (event.key === 'Enter') submitLibraryRename(); });
       $('library-rename-modal').addEventListener('click', (event) => { if (event.target.id === 'library-rename-modal') { closeLibraryModal('library-rename-modal'); pendingLibraryRename = null; } });
-      $('library-delete-close').addEventListener('click', () => { closeLibraryModal('library-delete-modal'); pendingLibraryDelete = null; });
-      $('library-delete-cancel').addEventListener('click', () => { closeLibraryModal('library-delete-modal'); pendingLibraryDelete = null; });
+      $('library-delete-close').addEventListener('click', () => { closeLibraryModal('library-delete-modal'); pendingLibraryDelete = null; pendingLibraryDeleteBatch = null; });
+      $('library-delete-cancel').addEventListener('click', () => { closeLibraryModal('library-delete-modal'); pendingLibraryDelete = null; pendingLibraryDeleteBatch = null; });
       $('library-delete-confirm').addEventListener('click', submitLibraryDelete);
-      $('library-delete-modal').addEventListener('click', (event) => { if (event.target.id === 'library-delete-modal') { closeLibraryModal('library-delete-modal'); pendingLibraryDelete = null; } });
-      window.openLibraryRenameModal = openLibraryRenameModal; window.openLibraryDeleteModal = openLibraryDeleteModal;
+      $('library-delete-modal').addEventListener('click', (event) => { if (event.target.id === 'library-delete-modal') { closeLibraryModal('library-delete-modal'); pendingLibraryDelete = null; pendingLibraryDeleteBatch = null; } });
+      window.openLibraryRenameModal = openLibraryRenameModal; window.openLibraryDeleteModal = openLibraryDeleteModal; window.openLibraryBatchDeleteModal = openLibraryBatchDeleteModal;
       window.onNativeLibraryItemRenamed = function (oldPath, newPath, newName) {
         const title = String(newName || '').replace(/\\.[^.]+$/, '');
         state.library = state.library.map((item) => item.filePath === oldPath ? { ...item, filePath: newPath, title } : item);
@@ -3010,6 +3080,8 @@
       var libRevealObserver = null;
       var libModalItem = null;
       var libModalScrubbing = false;
+      var libSelectMode = false;
+      var libSelectedPaths = new Set();
       var libThumbConsumerSeq = 0;
       var libPendingEntries = [];
       var libPendingOffset = 0;
@@ -3020,6 +3092,7 @@
       const LIB_DOC_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path></svg>';
       const LIB_DOC_ICON_BIG = '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M9 13h6"></path><path d="M9 17h6"></path></svg>';
       const LIB_PLAY_ICON_BIG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>';
+      const LIB_CHECK_ICON = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
       // Gradient pairs + motifs ported from the prototype's
       // createSvgDataUrl artwork generator.
       const LIB_GRADIENTS = [
@@ -3096,6 +3169,9 @@
         return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
       }
 
+      function libCardCheckHtml() {
+        return '<span class="lib-check">' + LIB_CHECK_ICON + '</span>';
+      }
       function libCardBottomBar(item) {
         const type = item.type || 'video';
         const icon = type === 'audio' ? LIB_AUDIO_ICON : type === 'document' ? LIB_DOC_ICON : LIB_VIDEO_ICON;
@@ -3108,25 +3184,25 @@
         const art = libraryArtworkUrl(item);
         if (art) {
           return '<img data-library-thumbnail class="lib-art-bg" src="' + libEsc(art) + '" alt="" loading="lazy" decoding="async">'
-            + libCardBottomBar(item);
+            + libCardBottomBar(item) + libCardCheckHtml();
         }
         if (type === 'audio') {
           const g = libGradientFor(item);
           return '<div class="lib-audio-surface" style="background:linear-gradient(135deg,' + g[0] + ',' + g[1] + ')">'
             + '<div class="lib-audio-label">' + libEsc(item.title || 'Unknown') + '</div></div>'
-            + libCardBottomBar(item);
+            + libCardBottomBar(item) + libCardCheckHtml();
         }
         if (type === 'document') {
           return '<div class="lib-doc-surface"><span>' + LIB_DOC_ICON_BIG + '</span>'
             + '<div class="lib-audio-label">' + libEsc(item.title || 'File') + '</div></div>'
-            + libCardBottomBar(item);
+            + libCardBottomBar(item) + libCardCheckHtml();
         }
         return '<img class="lib-art-bg" src="' + libGradientArtUrl(item) + '" alt="" loading="lazy" decoding="async">'
-          + libCardBottomBar(item);
+          + libCardBottomBar(item) + libCardCheckHtml();
       }
       function libCardHtml(item) {
         const hasArt = !!libraryArtworkUrl(item);
-        return '<div class="lib-card" data-lib-card data-file-path="' + libEsc(item.filePath || '') + '"'
+        return '<div class="lib-card' + (libSelectedPaths.has(item.filePath || '') ? ' lib-selected' : '') + '" data-lib-card data-file-path="' + libEsc(item.filePath || '') + '"'
           + ' data-file-uri="' + libEsc(item.fileUri || '') + '"'
           + ' data-media-type="' + libEsc(item.type || 'video') + '"'
           + (hasArt ? ' data-thumbnail-loaded="true"' : ' data-needs-thumb="1"')
@@ -3171,6 +3247,66 @@
         return Array.from(byName.entries())
           .map(([name, items]) => ({ name, items }))
           .filter((album) => !query || album.name.toLocaleLowerCase().includes(query));
+      }
+
+      // ---------- Header menu + selection mode ----------
+      function libCloseMenu() {
+        const menu = $('lib-menu');
+        if (menu) menu.classList.remove('open');
+      }
+      function libMenuIsOpen() {
+        const menu = $('lib-menu');
+        return !!(menu && menu.classList.contains('open'));
+      }
+      function libUpdateSelectBar() {
+        const bar = $('lib-select-bar');
+        if (!bar) return;
+        // Selection only counts items that still exist in the library.
+        if (libSelectedPaths.size) {
+          const existing = new Set((state.library || []).map((entry) => entry.filePath));
+          libSelectedPaths.forEach((path) => { if (!existing.has(path)) libSelectedPaths.delete(path); });
+        }
+        bar.classList.toggle('visible', libSelectMode);
+        const count = $('lib-select-count');
+        if (count) count.textContent = libSelectedPaths.size + ' selected';
+        const renameBtn = $('lib-select-rename');
+        if (renameBtn) renameBtn.disabled = libSelectedPaths.size !== 1;
+        const deleteBtn = $('lib-select-delete');
+        if (deleteBtn) deleteBtn.disabled = libSelectedPaths.size < 1;
+      }
+      function libSyncSelectionDom() {
+        const container = $('library-items-container');
+        if (!container) return;
+        container.querySelectorAll('[data-lib-card]').forEach((card) => {
+          card.classList.toggle('lib-selected', libSelectedPaths.has(card.dataset.filePath || ''));
+        });
+      }
+      function libEnterSelectMode(selectAll) {
+        libCloseMenu();
+        libSelectMode = true;
+        libSelectedPaths = new Set();
+        if (selectAll) {
+          libFilteredItems().forEach((item) => { if (item.filePath) libSelectedPaths.add(item.filePath); });
+        }
+        renderLibrary();
+        libSyncSelectionDom();
+        libUpdateSelectBar();
+      }
+      function libExitSelectMode() {
+        const wasActive = libSelectMode || libSelectedPaths.size > 0;
+        libSelectMode = false;
+        libSelectedPaths = new Set();
+        if (wasActive) renderLibrary();
+        libSyncSelectionDom();
+        libUpdateSelectBar();
+      }
+      function libToggleSelect(card, item) {
+        const path = (item && item.filePath) || '';
+        if (!path) return;
+        if (libSelectedPaths.has(path)) libSelectedPaths.delete(path);
+        else libSelectedPaths.add(path);
+        if (card) card.classList.toggle('lib-selected', libSelectedPaths.has(path));
+        libUpdateSelectBar();
       }
 
       // Ask native for real thumbnails for cards that currently show a
@@ -3303,6 +3439,7 @@
         }
         libObserveThumbRequests(container);
         libObserveRevealSentinel(container, generation);
+        libUpdateSelectBar();
         window.__jetLibraryRenderPerf = {
           skipped: false, totalMs: Number((performance.now() - renderStartedAt).toFixed(2)),
           items: filtered.length, initialBatch: initialBatchSize, revealBatch: 30,
@@ -3456,6 +3593,8 @@
         stage.dataset.art = 'real';
       }
       function libHandleAndroidBack() {
+        if (libMenuIsOpen()) { libCloseMenu(); return true; }
+        if (libSelectMode) { libExitSelectMode(); return true; }
         if (libModalIsOpen()) { libCloseMediaModal(); return true; }
         if (state.screen === 'library' && state.libAlbum) {
           state.libAlbum = null;
@@ -3482,7 +3621,10 @@
             if (card && container.contains(card)) {
               const item = (state.library || []).find((entry) => entry.filePath === card.dataset.filePath)
                 || (Array.isArray(state.libraryScanBuffer) ? state.libraryScanBuffer.find((entry) => entry.filePath === card.dataset.filePath) : null);
-              if (item) libOpenMediaModal(item);
+              if (item) {
+                if (libSelectMode) libToggleSelect(card, item);
+                else libOpenMediaModal(item);
+              }
             }
           });
         }
@@ -3491,27 +3633,16 @@
             document.querySelectorAll('[data-lib-tab]').forEach((b) => b.classList.toggle('active', b === btn));
             state.libTab = btn.dataset.libTab;
             state.libAlbum = null;
-            renderLibrary();
+            libCloseMenu();
+            if (libSelectMode) libExitSelectMode();
+            else renderLibrary();
           });
         });
         const backBtn = $('lib-back-album-btn');
         if (backBtn) backBtn.addEventListener('click', () => { state.libAlbum = null; renderLibrary(); });
-        const searchBtn = $('lib-search-btn');
-        const searchWrap = $('lib-search-wrap');
         const searchInput = $('library-search');
         const searchClear = $('lib-search-clear');
-        if (searchBtn && searchWrap && searchInput) {
-          searchBtn.addEventListener('click', () => {
-            const open = searchWrap.classList.toggle('open');
-            searchBtn.classList.toggle('active', open);
-            if (open) searchInput.focus();
-            else {
-              searchInput.value = '';
-              state.libSearch = '';
-              if (searchClear) searchClear.classList.remove('visible');
-              renderLibrary();
-            }
-          });
+        if (searchInput) {
           searchInput.addEventListener('input', (e) => {
             state.libSearch = e.target.value;
             if (searchClear) searchClear.classList.toggle('visible', state.libSearch.length > 0);
@@ -3526,6 +3657,47 @@
               renderLibrary();
             });
           }
+        }
+        const menuBtn = $('lib-menu-btn');
+        const menu = $('lib-menu');
+        if (menuBtn && menu) {
+          menuBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            menu.classList.toggle('open');
+          });
+          document.addEventListener('click', (e) => {
+            if (menu.classList.contains('open') && !e.target.closest('#lib-menu') && !e.target.closest('#lib-menu-btn')) {
+              menu.classList.remove('open');
+            }
+          });
+        }
+        const menuSelect = $('lib-menu-select');
+        if (menuSelect) menuSelect.addEventListener('click', () => libEnterSelectMode(false));
+        const menuSelectAll = $('lib-menu-select-all');
+        if (menuSelectAll) menuSelectAll.addEventListener('click', () => libEnterSelectMode(true));
+        const selectExit = $('lib-select-exit');
+        if (selectExit) selectExit.addEventListener('click', () => libExitSelectMode());
+        const selectRename = $('lib-select-rename');
+        if (selectRename) {
+          selectRename.addEventListener('click', () => {
+            if (libSelectedPaths.size !== 1) return;
+            const path = Array.from(libSelectedPaths)[0];
+            libExitSelectMode();
+            handleLibraryAction('rename', path);
+          });
+        }
+        const selectDelete = $('lib-select-delete');
+        if (selectDelete) {
+          selectDelete.addEventListener('click', () => {
+            const paths = Array.from(libSelectedPaths);
+            if (!paths.length) return;
+            if (paths.length === 1) {
+              libExitSelectMode();
+              handleLibraryAction('delete', paths[0]);
+            } else {
+              openLibraryBatchDeleteModal(paths);
+            }
+          });
         }
         const scanBtn = $('refresh-library-btn');
         if (scanBtn) {
