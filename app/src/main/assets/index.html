@@ -100,6 +100,30 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
+    /* ================= Home quick-site tab bar =================
+       Same text-tab language as the Library tabs (muted labels, accent
+       underline on the active tab), pinned to the very top of Home. */
+    .home-tabbar {
+      margin: -16px -16px 0; padding: 4px 12px 0;
+      background-color: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
+    }
+    .home-tabs { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
+    .home-tab {
+      position: relative; height: 38px; width: 100%; border: none; background: transparent;
+      font-size: 11.5px; font-weight: 800; letter-spacing: 0.6px; color: var(--text-muted);
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      transition: color 0.18s ease; font-family: inherit;
+    }
+    .home-tab:first-child { justify-content: flex-start; }
+    .home-tab-wrap { position: relative; }
+    .home-tab-wrap .home-tab { justify-content: flex-end; }
+    .home-tab.active { color: var(--accent-primary); }
+    .home-tab.active::after {
+      content: ""; position: absolute; bottom: 0; left: 16%; right: 16%;
+      height: 2.5px; border-radius: 99px 99px 0 0; background-color: var(--accent-primary);
+    }
+    .home-tab:first-child.active::after { left: 0; right: 48%; }
+    .home-tab-wrap .home-tab.active::after { left: 44%; right: 0; }
     /* ================= Library (prototype rebuild) =================
        Design follows the user's media-gallery prototype: sticky header,
        ALL | VIDEO | AUDIO | ALBUM underline tabs, tight 3-column square
@@ -552,62 +576,15 @@
 
       <!-- ==================== 1. HOME SCREEN ==================== -->
       <section id="screen-home" class="screen-fade space-y-5">
-        <header class="flex items-center justify-between pt-1">
-          <div class="flex items-center gap-3">
-            <img src="./images/jet-logo.svg" alt="JET" class="w-10 h-10 rounded-xl object-cover shadow-lg" />
-            <div>
-              <div class="flex items-center gap-1.5">
-                <h1 class="text-lg font-extrabold tracking-tight text-app-text leading-none">JET</h1>
-                
-              </div>
-              <span class="text-[11px] font-medium text-app-secondary">Download at Full Speed.</span>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <button id="topbar-theme-btn" type="button" aria-label="Choose app theme"
-              class="w-10 h-10 rounded-full surface-card flex items-center justify-center text-app-secondary active:scale-95 transition">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-moon w-5 h-5 pointer-events-none" id="topbar-theme-icon" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-            </button>
-
-          </div>
-        </header>
-
-        <!-- Quick Site Shortcuts -->
-        <div class="grid grid-cols-4 gap-2.5" id="home-shortcuts">
-          <button type="button" id="shortcut-search"
-            class="surface-card rounded-2xl p-3 flex flex-col items-center gap-2 active:scale-[0.97] transition">
-            <span class="w-9 h-9 rounded-xl bg-app-primaryTint text-app-primary flex items-center justify-center">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search w-4 h-4" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            </span>
-            <span class="text-[11px] font-bold text-app-text leading-none">Search</span>
-          </button>
-
-          <button type="button" data-site-url="https://www.youtube.com"
-            class="surface-card rounded-2xl p-3 flex flex-col items-center gap-2 active:scale-[0.97] transition">
-            <span class="w-9 h-9 rounded-xl bg-red-500/15 text-red-500 flex items-center justify-center">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-youtube w-4 h-4" aria-hidden="true"><path d="M2.5 17a24.12 24.12 0 0 1 0-10 2 2 0 0 1 1.4-1.4 49.56 49.56 0 0 1 16.2 0A2 2 0 0 1 21.5 7a24.12 24.12 0 0 1 0 10 2 2 0 0 1-1.4 1.4 49.55 49.55 0 0 1-16.2 0A2 2 0 0 1 2.5 17"/><path d="m10 15 5-3-5-3z"/></svg>
-            </span>
-            <span class="text-[11px] font-bold text-app-text leading-none">YouTube</span>
-          </button>
-
-          <button type="button" data-site-url="https://music.youtube.com"
-            class="surface-card rounded-2xl p-3 flex flex-col items-center gap-2 active:scale-[0.97] transition">
-            <span class="w-9 h-9 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-music w-4 h-4" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-            </span>
-            <span class="text-[11px] font-bold text-app-text leading-none">YT Music</span>
-          </button>
-
-          <div class="relative">
-            <button type="button" id="shortcut-more-btn" aria-haspopup="true"
-              class="surface-card rounded-2xl p-3 w-full flex flex-col items-center gap-2 active:scale-[0.97] transition">
-              <span class="w-9 h-9 rounded-xl bg-app-elevated text-app-secondary flex items-center justify-center">
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-ellipsis w-4 h-4" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
-              </span>
-              <span class="text-[11px] font-bold text-app-text leading-none">More</span>
-            </button>
-            <div id="shortcut-more-menu" class="hidden absolute right-0 top-[calc(100%+6px)] z-40 w-48 surface-card rounded-2xl border border-app-border shadow-2xl p-1.5" role="menu">
+        <!-- Quick Site Tabs (Library-style tab bar) -->
+        <div class="home-tabbar">
+          <nav class="home-tabs" id="home-shortcuts" aria-label="Quick site shortcuts">
+            <button type="button" class="home-tab active" data-home-tab data-site-url="https://www.youtube.com">YOUTUBE</button>
+            <button type="button" class="home-tab" data-home-tab id="shortcut-search">SEARCH</button>
+            <button type="button" class="home-tab" data-home-tab data-site-url="https://music.youtube.com">YT MUSIC</button>
+            <div class="home-tab-wrap">
+              <button type="button" class="home-tab" data-home-tab id="shortcut-more-btn" aria-haspopup="true">MORE</button>
+              <div id="shortcut-more-menu" class="hidden absolute right-0 top-[calc(100%+6px)] z-40 w-48 surface-card rounded-2xl border border-app-border shadow-2xl p-1.5" role="menu">
               <button type="button" data-site-url="https://www.facebook.com" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold text-app-text active:bg-app-elevated transition">
                 <span class="w-7 h-7 rounded-lg bg-app-elevated text-app-secondary flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe w-3.5 h-3.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
                 Facebook
@@ -629,8 +606,30 @@
                 Google
               </button>
             </div>
-          </div>
+            </div>
+          </nav>
         </div>
+
+        <header class="flex items-center justify-between pt-1">
+          <div class="flex items-center gap-3">
+            <img src="./images/jet-logo.svg" alt="JET" class="w-10 h-10 rounded-xl object-cover shadow-lg" />
+            <div>
+              <div class="flex items-center gap-1.5">
+                <h1 class="text-lg font-extrabold tracking-tight text-app-text leading-none">JET</h1>
+                
+              </div>
+              <span class="text-[11px] font-medium text-app-secondary">Download at Full Speed.</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button id="topbar-theme-btn" type="button" aria-label="Choose app theme"
+              class="w-10 h-10 rounded-full surface-card flex items-center justify-center text-app-secondary active:scale-95 transition">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-moon w-5 h-5 pointer-events-none" id="topbar-theme-icon" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            </button>
+
+          </div>
+        </header>
 
         <!-- Clipboard Detection Chip -->
         <div id="clipboard-chip" class="hidden surface-card flex items-center justify-between gap-2 !border-app-primary/40 rounded-2xl px-3 py-2.5">
@@ -2111,9 +2110,11 @@
       });
 
       // Home quick site shortcuts. Search focuses the existing URL input;
-      // site buttons feed the site URL through the exact input flow the app
-      // already uses for pasted/shared links (set value + handleUrlInputChanged,
-      // which updates the paste button and schedules the media-info prefetch).
+      // site buttons open the in-app browser when the native bridge offers
+      // it (openInAppBrowser) and otherwise feed the site URL through the
+      // exact input flow the app already uses for pasted/shared links
+      // (set value + handleUrlInputChanged, which updates the paste button
+      // and schedules the media-info prefetch).
       function closeShortcutMoreMenu() {
         const menu = $('shortcut-more-menu');
         if (menu) menu.classList.add('hidden');
@@ -2130,10 +2131,25 @@
         handleUrlInputChanged();
         focusUrlInput();
       }
+      function openSiteInBrowser(url) {
+        if (!url) return;
+        closeShortcutMoreMenu();
+        if (window.JetAndroid && typeof window.JetAndroid.openInAppBrowser === 'function') {
+          window.JetAndroid.openInAppBrowser(url);
+        } else {
+          openSiteShortcut(url);
+        }
+      }
       const shortcutSearchBtn = $('shortcut-search');
       if (shortcutSearchBtn) shortcutSearchBtn.addEventListener('click', focusUrlInput);
       document.querySelectorAll('[data-site-url]').forEach((btn) => {
-        btn.addEventListener('click', () => openSiteShortcut(btn.dataset.siteUrl));
+        btn.addEventListener('click', () => openSiteInBrowser(btn.dataset.siteUrl));
+      });
+      // Home tabs: the accent underline follows the tapped tab.
+      document.querySelectorAll('[data-home-tab]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          document.querySelectorAll('[data-home-tab]').forEach((t) => t.classList.toggle('active', t === tab));
+        });
       });
       const shortcutMoreBtn = $('shortcut-more-btn');
       const shortcutMoreMenu = $('shortcut-more-menu');

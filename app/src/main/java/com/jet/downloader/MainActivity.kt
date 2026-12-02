@@ -4373,6 +4373,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun openInAppBrowser(url: String) {
+            val target = url.trim()
+            if (target.isEmpty()) return
+            runOnUiThread {
+                startActivity(Intent(this@MainActivity, BrowserActivity::class.java).apply {
+                    putExtra(BrowserActivity.EXTRA_URL, target)
+                })
+            }
+        }
+
+        @JavascriptInterface
         fun openFileExternal(filePath: String) {
             openFileInExternalApp(filePath)
         }

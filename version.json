@@ -1,8 +1,11 @@
 {
-  "versionCode": 397,
-  "versionName": "0.9.54",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.54/app-universal-release.apk",
+  "versionCode": 398,
+  "versionName": "0.9.55",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.55/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.55 (versionCode 398)",
+    "Home shortcuts are now a Library-style tab bar at the very top (YouTube, Search, YT Music, More) with the accent underline following the tapped tab",
+    "New in-app browser: YouTube and YT Music open and play inside JET, with a Download button that sends the current video straight into the download flow",
     "Bumped app version to 0.9.54 (versionCode 397)",
     "Library selection refined: selected items now show numbered badges (1, 2, 3…) in the order they were picked instead of checkmarks, and Rename / Delete moved into the ⋮ menu (Rename for a single selection, Delete for one or many) together with a Cancel selection option — the separate selection bar is gone",
     "Home now has a shortcuts row at the top — Search (focuses the link input), YouTube, YT Music, and More (Facebook, Instagram, TikTok, X and Google) — feeding the site straight into the download link box",
