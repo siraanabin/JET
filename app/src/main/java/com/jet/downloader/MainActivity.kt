@@ -1309,9 +1309,11 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
 // per-constant UTF-8 limit (67,183 bytes as one string — the ASM
 // writer threw "UTF8 string too large" and the release build
 // failed), so it is stored in two halves. Their concatenation is
-// a compile-time constant, byte-identical to the single string
-// it replaces; call sites keep using INJECT_DOWNLOAD_BUTTONS_JS.
-private const val INJECT_DOWNLOAD_BUTTONS_JS =
+// Byte-identical to the single string it replaces; call sites keep
+// using INJECT_DOWNLOAD_BUTTONS_JS. Deliberately a runtime val, NOT a
+// const val: const folding would merge the parts back into one
+// 67 KB constant and break the 65,535-byte UTF-8 limit again.
+private val INJECT_DOWNLOAD_BUTTONS_JS =
     INJECT_DOWNLOAD_BUTTONS_JS_PART1 + INJECT_DOWNLOAD_BUTTONS_JS_PART2
 
 private const val BROWSER_USER_AGENT =
