@@ -1,8 +1,15 @@
 {
-  "versionCode": 419,
-  "versionName": "0.9.76",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.76/app-universal-release.apk",
+  "versionCode": 420,
+  "versionName": "0.9.77",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.77/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.77 (versionCode 420)",
+    "Fix: download buttons on YouTube lists no longer slide over the top search bar while you scroll",
+    "Fix: refreshing YT Music no longer flashes the raw page (Sign in bar, bare rows) — the skeleton now stays until the page is genuinely ready",
+    "Fix: the YT Music progress bar now actually seeks — dragging it no longer fights the tab swipe",
+    "Fix: the Library no longer scrolls past the end of your media into empty space — the list ends where the videos end",
+    "The top tab bar and bottom navigation now wear the colours of the app theme you picked (Warm Coral, Ocean Night, light and dark all match), even right from a cold start",
+    "Downloads > Done: every finished file gets a ⋮ menu with Rename and Delete, just like the Library",
     "Bumped app version to 0.9.76 (versionCode 419)",
     "Loading is now a skeleton: while a YouTube, YT Music or More page genuinely loads, the tab shows content-shaped skeleton rows instead of a spinner — and it never appears while scrolling",
     "The download sheet shows a skeleton of itself while video details and format sizes (MB) are calculated, replacing the old 'Extracting stream info' spinner bar",

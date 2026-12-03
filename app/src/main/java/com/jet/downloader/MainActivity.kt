@@ -214,9 +214,9 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       b.className = 'jet-dl-btn';
       b.setAttribute('aria-label', 'Download with JET');
       if (compact) {
-        b.style.cssText = 'position:absolute;right:52px;top:50%;margin-top:-18px;z-index:999;width:33px;height:36px;border:none;background-color:transparent;background-image:url("' + DL_ICON + '");background-size:contain;background-repeat:no-repeat;background-position:center;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));cursor:pointer;padding:0;';
+        b.style.cssText = 'position:absolute;right:52px;top:50%;margin-top:-18px;z-index:3;width:33px;height:36px;border:none;background-color:transparent;background-image:url("' + DL_ICON + '");background-size:contain;background-repeat:no-repeat;background-position:center;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));cursor:pointer;padding:0;';
       } else {
-        b.style.cssText = 'position:absolute;right:8px;bottom:8px;z-index:999;width:44px;height:44px;border:none;background-color:transparent;background-image:url("' + DL_ICON + '");background-size:contain;background-repeat:no-repeat;background-position:center;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));cursor:pointer;padding:0;';
+        b.style.cssText = 'position:absolute;right:8px;bottom:8px;z-index:3;width:44px;height:44px;border:none;background-color:transparent;background-image:url("' + DL_ICON + '");background-size:contain;background-repeat:no-repeat;background-position:center;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));cursor:pointer;padding:0;';
       }
       wireDownload(b, url);
       return b;
@@ -262,6 +262,33 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         return (r && r.height > 0 && r.width > 0) ? r : null;
       } catch (e) { return null; }
     }
+    function topBarRect() {
+      // Item 1 (v0.9.77): the sticky site top bar is a second
+      // no-paint zone for item buttons. On the feed / search pages
+      // the bar stays visible (position:fixed, z-index 4) and an
+      // item scrolling underneath it carried its button — z-index
+      // 999 inside the item — straight over the YouTube logo /
+      // search bar (measured on the real page: 56 of 400 sampled
+      // scroll frames had a visible button inside the bar's rect).
+      // The watch-page header is display:none via WATCH_HEADER_CSS
+      // and the YT Music nav bar via MUSIC_NAV_CSS, so on those
+      // pages this returns null and nothing changes there.
+      var sels = ['ytm-mobile-topbar-renderer', '#header-bar', 'ytmusic-nav-bar', 'ytm-header'];
+      for (var i = 0; i < sels.length; i++) {
+        var el = document.querySelector(sels[i]);
+        if (!el) continue;
+        try {
+          var cs = window.getComputedStyle(el);
+          if (!cs || cs.display === 'none' || cs.visibility === 'hidden') continue;
+          var r = el.getBoundingClientRect();
+          if (r && r.height > 0 && r.width > 0 && r.top <= 1) return r;
+        } catch (e) {}
+      }
+      return null;
+    }
+    function rectsOverlap(a, b) {
+      return a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right;
+    }
     function syncItemButtonVisibility(hideAllWhileScrolling) {
       // A related item that scrolls UNDER the sticky player keeps
       // its button in the item's stacking context, which paints
@@ -285,17 +312,27 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       // the video. Measured on the real page with all three
       // layers: 0 visibly-overlapping buttons in 200+ frames of
       // fast scroll bursts (was 82/200 with the original code).
+      //
+      // Item 1 (v0.9.77): the same three layers now also guard the
+      // sticky top bar (topBarRect): per-rect hiding at rest, hide-
+      // all while a scroll is active on any page with a visible
+      // zone, and the buttons' own z-index dropped from 999 to 3 —
+      // below the top bar's z-index 4 — so where no intermediate
+      // stacking context isolates the item, the bar wins the paint
+      // order even in a frame the script has not seen yet.
       var pr = playerRect();
+      var hr = topBarRect();
+      var hasZone = !!(pr || hr);
       var btns = document.querySelectorAll('.jet-dl-btn');
       for (var i = 0; i < btns.length; i++) {
         var b = btns[i];
         var hide = false;
-        if (pr) {
+        if (hasZone) {
           if (hideAllWhileScrolling) hide = true;
           else {
             try {
               var r = b.getBoundingClientRect();
-              hide = r.bottom > pr.top && r.top < pr.bottom && r.right > pr.left && r.left < pr.right;
+              hide = (pr && rectsOverlap(r, pr)) || (hr && rectsOverlap(r, hr)) || false;
             } catch (e) {}
           }
         }
@@ -1162,9 +1199,41 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         }
       } catch (e) {}
     }
+    // ---- Pane-ready signal (Item 2, v0.9.77) ----
+    // The v0.9.76 skeleton hid at onPageFinished, but this script
+    // is only injected AT onPageFinished and the page keeps
+    // settling after it (the nav-bar CSS lands with the first
+    // decorate pass, shelves/images paint later) — on YT Music a
+    // pull-to-refresh flashed the raw page, Sign in bar and all,
+    // for a beat. The skeleton now stays up until this signal:
+    // fired ONCE per document, after the first decorate pass has
+    // applied the hiding CSS and the page has produced actual
+    // content (an item renderer, a shelf, or the player), with a
+    // 1.5s cap so a sparse page can never hold the skeleton hostage.
+    // The signal is strictly one-way — it can only HIDE the
+    // skeleton; showing stays with the native onPageStarted, so
+    // the v0.9.74 scroll-flash bug cannot return through it.
+    var jetPaneReadySent = false;
+    var jetReadyDeadline = 0;
+    function jetSignalPaneReady() {
+      if (jetPaneReadySent) return;
+      jetPaneReadySent = true;
+      try { if (window.JetBrowserDl && window.JetBrowserDl.paneReady) window.JetBrowserDl.paneReady(); } catch (e) {}
+    }
+    function jetMaybePaneReady() {
+      if (jetPaneReadySent) return;
+      var hasContent = false;
+      try {
+        hasContent = !!document.querySelector(ITEM_SELECTOR + ',ytmusic-shelf-renderer,ytmusic-section-list-renderer,ytm-section-list-renderer,#player-container-id,ytm-watch');
+      } catch (e) {}
+      if (hasContent || Date.now() >= jetReadyDeadline) { jetSignalPaneReady(); return; }
+      setTimeout(jetMaybePaneReady, 150);
+    }
     function start() {
       try { decorate(); } catch (e) {}
       ensureObserver();
+      jetReadyDeadline = Date.now() + 1500;
+      setTimeout(jetMaybePaneReady, 60);
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
@@ -1181,6 +1250,55 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
       } catch (e) {}
       closeWatchMenu();
     }, true);
+    // ---- Pager lock for player seek drags (Item 3, v0.9.77) ----
+    // A seek drag is a near-perfect horizontal drag — exactly the
+    // gesture the native PanePagerView intercepts (|dx| > slop and
+    // |dx| > 1.2|dy|). On the real YT Music page the pager's
+    // interception starves the paper-slider after ~3% of travel
+    // and cancels its stream, so the song never seeks (verified in
+    // the harness: a clean drag seeks 5.6s -> 138s; the same drag
+    // truncated by an early cancel stays at 2s). While a pointer
+    // is down on a player control — the YT Music paper-sliders and
+    // player bar, or the YouTube watch progress bar — the page
+    // asks native to lock the pager; the lock releases on
+    // pointerup / pointercancel / window blur. Taps are unaffected
+    // (the pager only ever intercepts drags), and a swipe starting
+    // anywhere else still switches panes.
+    var jetPagerLockHeld = false;
+    function jetSetPagerLock(on) {
+      if (jetPagerLockHeld === on) return;
+      jetPagerLockHeld = on;
+      try { if (window.JetBrowserDl && window.JetBrowserDl.setPagerLock) window.JetBrowserDl.setPagerLock(on); } catch (e) {}
+    }
+    function jetIsPlayerControlTarget(t, ev) {
+      try {
+        if (t && t.closest && t.closest('tp-yt-paper-slider,ytmusic-player-bar,yt-progress-bar')) return true;
+      } catch (e) {}
+      try {
+        // YouTube watch: a real touch on the progress bar lands on
+        // the anonymous divs of #player-control-overlay, never
+        // inside yt-progress-bar itself (verified on the real
+        // page — elementFromPoint and the pointerdown target chain
+        // both confirm it), so the element test above can never
+        // fire there. Match the seek strip geometrically instead:
+        // the point falls inside the progress bar's rect (a few px
+        // of slack for the playhead's touch halo).
+        if (ev && typeof ev.clientX === 'number') {
+          var pb = document.querySelector('yt-progress-bar');
+          if (pb) {
+            var r = pb.getBoundingClientRect();
+            if (r.width > 60 && ev.clientX >= r.left - 4 && ev.clientX <= r.right + 4 && ev.clientY >= r.top - 8 && ev.clientY <= r.bottom + 8) return true;
+          }
+        }
+      } catch (e) {}
+      return false;
+    }
+    document.addEventListener('pointerdown', function (ev) {
+      if (jetIsPlayerControlTarget(ev.target, ev)) jetSetPagerLock(true);
+    }, true);
+    window.addEventListener('pointerup', function () { jetSetPagerLock(false); }, true);
+    window.addEventListener('pointercancel', function () { jetSetPagerLock(false); }, true);
+    window.addEventListener('blur', function () { jetSetPagerLock(false); });
   } catch (e) {}
 })();
 """
@@ -1196,6 +1314,7 @@ private const val PAGER_TAB_SEARCH = 0
 private const val PAGER_TAB_YOUTUBE = 1
 private const val PAGER_TAB_YT_MUSIC = 2
 private const val PAGER_TAB_MORE = 3
+private const val CHROME_COLORS_PREFS = "jet_chrome_colors"
 
 private data class RealDownloadSpec(
     val id: String, val url: String, val title: String, val isAudio: Boolean,
@@ -1394,6 +1513,29 @@ class MainActivity : AppCompatActivity() {
     private var lastSettledPagerPage: Int = 0
     private var highlightedPagerTab: Int = 0
     private var uiScreen: String = "home"
+
+    // Pager locking has two independent owners (v0.9.77): the UI
+    // WebView (uiPagerLocked — off-Home screens and open overlays)
+    // and the browser panes (browserGestureLocks — a pointer held
+    // down on a player seek control, Item 3). The pager's effective
+    // lock is the OR of both, applied in one place so the two
+    // writers can no longer stomp each other.
+    private var uiPagerLocked: Boolean = false
+    private val browserGestureLocks = mutableSetOf<Int>()
+
+    private fun applyPagerLock() {
+        if (!::pagerView.isInitialized) return
+        pagerView.locked = uiPagerLocked || browserGestureLocks.isNotEmpty()
+    }
+
+    // Item 5 (v0.9.77): the app theme's own colours for the native
+    // bars, pushed by the UI WebView (JetAndroid.setThemeColors)
+    // from the theme's CSS variables and persisted here so a cold
+    // start opens with matching bars before the WebView loads.
+    // Order: background, text, muted, accent, divider. Null = no
+    // theme colours received yet; the built-in light/dark palettes
+    // apply, exactly as before this item.
+    private var customChromeColors: IntArray? = null
 
     private class BottomNavItemViews(
         val screen: String,
@@ -1930,6 +2072,11 @@ class MainActivity : AppCompatActivity() {
         // like one app (SnapTube-style) instead of separate screens.
         browserDarkTheme = isDarkTheme(initialThemeMode)
         computeChromeColors(browserDarkTheme)
+        // Item 5 (v0.9.77): if a previous session stored the app
+        // theme's own bar colours, the bars open in those colours
+        // before the WebView has loaded to push them again.
+        loadCustomChromeColors()
+        applyCustomChromeColors()
 
         chromeRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2792,10 +2939,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun hexColorString(color: Int): String =
+        String.format(Locale.US, "#%06X", 0xFFFFFF and color)
+
+    /** Item 5 (v0.9.77): read the persisted theme bar colours, if any. */
+    private fun loadCustomChromeColors() {
+        runCatching {
+            val prefs = getSharedPreferences(CHROME_COLORS_PREFS, Context.MODE_PRIVATE)
+            val keys = arrayOf("bg", "text", "muted", "accent", "divider")
+            val values = IntArray(keys.size)
+            for (i in keys.indices) {
+                val raw = prefs.getString(keys[i], null) ?: return
+                values[i] = Color.parseColor(raw.trim())
+            }
+            customChromeColors = values
+        }
+    }
+
+    /**
+     * Item 5 (v0.9.77): when the app theme has pushed its own bar
+     * colours, they win over the generic light/dark palette that
+     * [computeChromeColors] just produced.
+     */
+    private fun applyCustomChromeColors() {
+        val custom = customChromeColors ?: return
+        chromeBg = custom[0]
+        chromeText = custom[1]
+        chromeMuted = custom[2]
+        chromeAccent = custom[3]
+        chromeDividerColor = custom[4]
+    }
+
     /** Re-apply the current light/dark palette to all native chrome. */
     private fun applyChromeTheme(dark: Boolean) {
         browserDarkTheme = dark
         computeChromeColors(dark)
+        applyCustomChromeColors()
         if (!::chromeRoot.isInitialized) return
         chromeRoot.setBackgroundColor(chromeBg)
         chromeTabBar.setBackgroundColor(chromeBg)
@@ -3034,7 +3213,15 @@ class MainActivity : AppCompatActivity() {
             val active = item.screen == activeScreen
             val color = if (active) chromeText else chromeMuted
             item.pillDrawable.setColor(
-                if (active) Color.argb(56, 59, 130, 246) else Color.TRANSPARENT
+                // Item 5 (v0.9.77): the active pill is a soft wash of
+                // the CURRENT accent (was a hard-coded blue that
+                // clashed with the warm/ocean themes).
+                if (active) Color.argb(
+                    56,
+                    Color.red(chromeAccent),
+                    Color.green(chromeAccent),
+                    Color.blue(chromeAccent)
+                ) else Color.TRANSPARENT
             )
             item.icon.setImageResource(
                 if (active && item.solidIconRes != 0) item.solidIconRes else item.iconRes
@@ -3120,6 +3307,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun onPagerPageSelected(page: Int) {
         pagerPage = page
+        // Item 3 (v0.9.77): a settled pane means any in-page gesture
+        // is over — drop any browser seek-drag pager locks so a lost
+        // pointerup can never leave the pager stuck locked.
+        if (browserGestureLocks.isNotEmpty()) {
+            browserGestureLocks.clear()
+            applyPagerLock()
+        }
         if (page != lastSettledPagerPage) {
             // A pane change must be keyboard-neutral. The window is
             // adjustResize, so any soft-keyboard show/hide resizes the
@@ -3208,6 +3402,38 @@ class MainActivity : AppCompatActivity() {
             val a = youtubeVideoId(session.pageUrl)
             val b = youtubeVideoId(url.trim())
             return a != null && a == b
+        }
+
+        /**
+         * Item 2 (v0.9.77): the injected script's one-way ready
+         * signal — the first decorate pass after a load has applied
+         * the hiding CSS and the page has real content. It may ONLY
+         * hide this pane's skeleton (showing stays onPageStarted-
+         * only), so it can never reintroduce the v0.9.74 scroll
+         * flash.
+         */
+        @JavascriptInterface
+        fun paneReady() {
+            runOnUiThread { browserPullRefresh[paneIndex]?.onPaneReady() }
+        }
+
+        /**
+         * Item 3 (v0.9.77): the injected script holds the pager
+         * locked while a pointer is down on a player seek control,
+         * so the pager's horizontal-gesture interception cannot
+         * starve the seek drag. Released on pointerup/cancel/blur;
+         * also cleared natively whenever a pane settles.
+         */
+        @JavascriptInterface
+        fun setPagerLock(locked: Boolean) {
+            runOnUiThread {
+                if (locked) browserGestureLocks.add(paneIndex) else browserGestureLocks.remove(paneIndex)
+                applyPagerLock()
+                // If a steal beat the bridge and the pager is left
+                // mid-drag, settle it back instead of leaving the
+                // neighbouring pane peeking in.
+                if (locked && ::pagerView.isInitialized) pagerView.settleToNearestPage()
+            }
         }
     }
 
@@ -3593,12 +3819,16 @@ v.pause();return false;
         // ---- Page-load skeleton (v0.9.76) ----
         // Replaces the v0.9.74 spinner overlay (removed in v0.9.75
         // after it flashed on scroll: injected JS fired nav signals
-        // from pointerdown / href changes). This skeleton is driven
-        // ONLY by the pane WebViewClient's native load lifecycle —
-        // onLoadStarted() from onPageStarted, hidden from
-        // onPageFinished / main-frame onReceivedError via
-        // onLoadFinished(), plus a 6s safety auto-hide. No JS, touch
-        // or scroll signal ever touches it.
+        // from pointerdown / href changes). This skeleton is SHOWN
+        // only by the pane WebViewClient's native load lifecycle —
+        // onLoadStarted() from onPageStarted. No JS, touch or scroll
+        // signal can ever show it. Hiding: onLoadFinished() from
+        // onPageFinished / main-frame onReceivedError, plus a 6s
+        // safety auto-hide — except on YouTube hosts, where
+        // onLoadFinished defers the hide to the injected script's
+        // one-way paneReady signal (Item 2, v0.9.77: the page keeps
+        // settling after onPageFinished and the early hide flashed
+        // the raw page on YT Music refreshes).
         private val skeletonRoot = FrameLayout(this@MainActivity)
         private val skeletonContent = LinearLayout(this@MainActivity)
         private val skeletonBlocks = mutableListOf<GradientDrawable>()
@@ -3750,16 +3980,45 @@ v.pause();return false;
         }
 
         /** Called by the pane's WebViewClient when a load settles. */
-        fun onLoadFinished() {
-            hideSkeleton()
+        fun onLoadFinished(expectPaneReady: Boolean = false) {
+            if (expectPaneReady) {
+                // Item 2 (v0.9.77): on YouTube hosts the raw page
+                // keeps settling after onPageFinished — the
+                // injected nav-hiding CSS lands with the script's
+                // first decorate pass — and hiding the skeleton
+                // here flashed the unsettled page (Sign in bar,
+                // bare rows) on every YT Music refresh. The badge /
+                // pull state still settles now, but the skeleton
+                // waits for the script's one-way paneReady signal,
+                // with a fresh 6s backstop armed so it can never
+                // stick. Non-YouTube panes pass false and hide
+                // immediately, exactly as before.
+                skeletonHandler.removeCallbacks(skeletonAutoHide)
+                skeletonHandler.postDelayed(skeletonAutoHide, 6_000L)
+            } else {
+                hideSkeleton()
+            }
             if (!refreshing) return
             refreshing = false
             resetPull()
         }
 
+        /**
+         * Item 2 (v0.9.77): the injected script reports the pane
+         * genuinely ready (hiding CSS applied, first content in).
+         * This may ONLY hide the skeleton — showing is exclusively
+         * onLoadStarted's job.
+         */
+        fun onPaneReady() {
+            hideSkeleton()
+        }
+
         private fun skeletonBlockColor(): Int =
-            if (browserDarkTheme) Color.parseColor("#263449")
-            else Color.parseColor("#E2E8F0")
+            // Item 5 (v0.9.77): skeleton blocks take the current
+            // divider colour, so they sit naturally in whichever
+            // app theme / palette the chrome is wearing (light
+            // themes resolve to the same #E2E8F0 as before).
+            chromeDividerColor
 
         private fun skeletonBlock(
             widthPx: Int,
@@ -3990,10 +4249,13 @@ v.pause();return false;
 
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                // v0.9.76: the pane skeleton is driven ONLY by this
-                // native load lifecycle (started here, hidden in
-                // onPageFinished / main-frame onReceivedError) —
-                // never by injected JS, touch or scroll signals.
+                // v0.9.76: the pane skeleton is SHOWN only by this
+                // native load lifecycle — never by injected JS, touch
+                // or scroll signals. Hiding: onPageFinished /
+                // main-frame onReceivedError, except on YouTube
+                // hosts where the hide waits for the injected
+                // script's one-way paneReady signal (Item 2,
+                // v0.9.77) so the unsettled page never flashes.
                 browserPullRefresh[paneIndex]?.onLoadStarted()
                 if (pagerPage == paneIndex) {
                     browserProgressBar.visibility = View.VISIBLE
@@ -4003,7 +4265,21 @@ v.pause();return false;
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                browserPullRefresh[paneIndex]?.onLoadFinished()
+                // Item 2 (v0.9.77): YouTube hosts defer the skeleton
+                // hide to the injected script's paneReady signal —
+                // the page keeps settling after this callback (the
+                // nav-hiding CSS lands with the script's first
+                // decorate pass), and hiding here flashed the raw
+                // page on YT Music refreshes. The 6s backstop inside
+                // onLoadFinished covers a signal that never comes.
+                val finishedHost = try {
+                    Uri.parse(url ?: "").host?.lowercase(Locale.US) ?: ""
+                } catch (_: Exception) {
+                    ""
+                }
+                val expectPaneReady = finishedHost == "music.youtube.com" ||
+                    finishedHost.endsWith("youtube.com")
+                browserPullRefresh[paneIndex]?.onLoadFinished(expectPaneReady)
                 if (pagerPage == paneIndex) {
                     browserProgressBar.visibility = View.INVISIBLE
                     gateProgressBarVisibility()
@@ -4978,6 +5254,44 @@ v.pause();return false;
     inner class JetNativeBridge {
 
         @JavascriptInterface
+        /**
+         * Item 5 (v0.9.77): the UI WebView pushes the ACTIVE app
+         * theme's own bar colours (read from its CSS variables:
+         * --bg-surface / --text-primary / --text-muted /
+         * --accent-primary / --border-subtle) on every applyTheme —
+         * startup, theme picks and system dark/light flips — so the
+         * native tab bar and bottom nav wear the same palette as
+         * the app instead of the generic light/dark one. The values
+         * are validated, persisted for the next cold start, and
+         * applied through the normal chrome recolour.
+         */
+        @JavascriptInterface
+        fun setThemeColors(colorsJson: String) {
+            val parsed = runCatching {
+                val obj = JSONObject(colorsJson)
+                intArrayOf(
+                    Color.parseColor(obj.getString("bg").trim()),
+                    Color.parseColor(obj.getString("text").trim()),
+                    Color.parseColor(obj.getString("muted").trim()),
+                    Color.parseColor(obj.getString("accent").trim()),
+                    Color.parseColor(obj.getString("divider").trim())
+                )
+            }.getOrNull() ?: return
+            runOnUiThread {
+                customChromeColors = parsed
+                runCatching {
+                    getSharedPreferences(CHROME_COLORS_PREFS, Context.MODE_PRIVATE).edit()
+                        .putString("bg", hexColorString(parsed[0]))
+                        .putString("text", hexColorString(parsed[1]))
+                        .putString("muted", hexColorString(parsed[2]))
+                        .putString("accent", hexColorString(parsed[3]))
+                        .putString("divider", hexColorString(parsed[4]))
+                        .apply()
+                }
+                applyChromeTheme(browserDarkTheme)
+            }
+        }
+
         fun setThemeMode(mode: String) {
             val selectedMode = mode.trim().lowercase(Locale.ROOT)
             if (selectedMode !in setOf(
@@ -7402,10 +7716,9 @@ v.pause();return false;
         @JavascriptInterface
         fun setPagerLocked(locked: Boolean) {
             runOnUiThread {
-                if (::pagerView.isInitialized) {
-                    pagerView.locked = locked
-                    if (locked) pagerView.settleToNearestPage()
-                }
+                uiPagerLocked = locked
+                applyPagerLock()
+                if (locked && ::pagerView.isInitialized) pagerView.settleToNearestPage()
             }
         }
 

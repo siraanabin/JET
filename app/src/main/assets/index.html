@@ -117,6 +117,15 @@
       --lib-muted: var(--text-muted);
     }
     #screen-library { margin: 0 -16px; }
+    /* The shared scroll container keeps pb-28 (112px) of bottom
+       padding — clearance other screens need for in-page overlays.
+       In the Library that padding is pure dead scroll: the page
+       (and the scrollbar) ran ~112px past the last row through
+       empty space. Pull the library section's bottom margin back
+       so the list ends where the media ends, keeping a 16px
+       natural margin. Scoped to #screen-library only; the other
+       screens keep their full clearance. */
+    #screen-library { margin-bottom: -96px; }
     .lib-header {
       position: sticky;
       top: 0;
@@ -143,6 +152,24 @@
     .lib-title { font-size: 22px; font-weight: 800; letter-spacing: -0.5px; line-height: 1.1; color: var(--lib-text); }
     .lib-subtitle-line { display: flex; align-items: center; gap: 5px; min-width: 0; margin-bottom: 8px; }
     .lib-menu-anchor { position: relative; flex-shrink: 0; }
+    /* Downloads > Done per-file menu (Item 6, v0.9.77): same look
+       as the library menu, but built on the app-wide theme vars —
+       the --lib-* vars are scoped to #screen-library. Visibility
+       is toggled with the `hidden` class by the downloads click
+       handler; only one panel is open at a time. */
+    .dl-done-menu {
+      position: absolute; top: calc(100% + 6px); right: 0; min-width: 150px; z-index: 40;
+      background-color: var(--bg-surface); border: 1px solid var(--border-subtle);
+      border-radius: 14px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28);
+      padding: 5px;
+    }
+    .dl-done-menu button {
+      display: flex; width: 100%; align-items: center; gap: 8px;
+      padding: 9px 10px; border: none; background: transparent; border-radius: 9px;
+      color: var(--text-primary); font-size: 13px; font-weight: 600; cursor: pointer;
+      font-family: inherit; text-align: left;
+    }
+    .dl-done-menu button.dl-done-menu-danger { color: var(--status-danger); }
     .lib-menu {
       position: absolute; top: calc(100% + 6px); right: 0; min-width: 168px; z-index: 40;
       background-color: var(--lib-surface); border: 1px solid var(--lib-border);
@@ -1680,6 +1707,25 @@
         if (persist && hasAndroid() && window.JetAndroid.setThemeMode) {
           window.JetAndroid.setThemeMode(mode);
         }
+        // Item 5 (v0.9.77): push this theme's own bar colours to
+        // native so the top tab bar and bottom nav wear the same
+        // palette as the app. Runs on EVERY applyTheme (startup,
+        // theme picks, system dark/light flips) — the values are
+        // read live from the theme's CSS variables, never a
+        // hard-coded copy, and native persists them for cold starts.
+        if (hasAndroid() && window.JetAndroid.setThemeColors) {
+          try {
+            const cs = getComputedStyle(document.documentElement);
+            const pickVar = (name) => (cs.getPropertyValue(name) || '').trim();
+            window.JetAndroid.setThemeColors(JSON.stringify({
+              bg: pickVar('--bg-surface'),
+              text: pickVar('--text-primary'),
+              muted: pickVar('--text-muted'),
+              accent: pickVar('--accent-primary'),
+              divider: pickVar('--border-subtle')
+            }));
+          } catch (_) {}
+        }
         refreshIcons();
       }
 
@@ -2867,6 +2913,11 @@
         if (!paths.length) return;
         const pathSet = new Set(paths);
         state.doneDownloads = state.doneDownloads.filter((item) => !pathSet.has(item.filePath));
+        // Item 6 (v0.9.77): doneDownloads is seeded from this
+        // localStorage key at startup — persist the removal or a
+        // deleted row would resurrect from the stale seed before
+        // the next native completed-downloads push.
+        try { localStorage.setItem('jet-done-downloads-v1', JSON.stringify(state.doneDownloads.slice(0, 500))); } catch (_) {}
         renderDownloads();
         state.library = state.library.filter((item) => !pathSet.has(item.filePath));
         state.libraryDataRevision++;
@@ -3389,9 +3440,18 @@
                 <div class="min-w-0 flex-1"><p class="text-xs font-bold text-app-text truncate">${item.title}</p>
                   <p class="text-[11px] text-app-secondary mt-0.5 tabular-nums">${item.format} · ${item.size}${item.resolution ? ' · ' + item.resolution : ''} · ${item.date}</p>
                 </div>
-                <button type="button" data-play-title="${item.title}" data-file-path="${item.filePath || ''}" data-media-type="${isAudio ? 'audio' : 'video'}" class="w-9 h-9 rounded-full bg-app-primaryTint text-app-primary flex items-center justify-center shrink-0" aria-label="Play ${item.title}">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play w-4 h-4" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-                </button>
+                <div class="relative shrink-0 flex items-center gap-1">
+                  <button type="button" data-play-title="${item.title}" data-file-path="${item.filePath || ''}" data-media-type="${isAudio ? 'audio' : 'video'}" class="w-9 h-9 rounded-full bg-app-primaryTint text-app-primary flex items-center justify-center shrink-0" aria-label="Play ${item.title}">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play w-4 h-4" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                  </button>
+                  <button type="button" data-done-menu="${item.filePath || ''}" class="w-9 h-9 rounded-full text-app-secondary flex items-center justify-center shrink-0" aria-label="More actions">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" class="w-5 h-5" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+                  </button>
+                  <div class="dl-done-menu hidden" data-done-menu-panel>
+                    <button type="button" data-done-rename="${item.filePath || ''}">Rename</button>
+                    <button type="button" class="dl-done-menu-danger" data-done-delete="${item.filePath || ''}">Delete</button>
+                  </div>
+                </div>
               </div>`;
           }).join('');
         }
@@ -3530,6 +3590,9 @@
         libraryFilteredCacheKey = '';
         state.doneDownloads = state.doneDownloads.map((item) => item.filePath === oldPath ? { ...item, filePath: newPath, title } : item);
         try { localStorage.setItem('jet-library-snapshot-v1', JSON.stringify(state.library.slice(0, 500))); } catch (_) {}
+        // Item 6 (v0.9.77): keep the done-downloads seed in step,
+        // same reason as in libFlushDeletedItems.
+        try { localStorage.setItem('jet-done-downloads-v1', JSON.stringify(state.doneDownloads.slice(0, 500))); } catch (_) {}
         renderLibrary(); renderDownloads(); showToast('File renamed');
       };
 
@@ -4316,6 +4379,46 @@
           playFileWithMedia3(card.dataset.playTitle, card.dataset.filePath, card.dataset.mediaType, state.screen === 'downloads' ? 'Downloads' : 'Library');
         }
       });
+
+      // Downloads > Done per-file menu (Item 6, v0.9.77). The ⋮
+      // button toggles its row's panel (only one open at a time);
+      // Rename and Delete reuse the Library's modals and the same
+      // native mutation bridge, so the All Files Access route and
+      // allowlist rules apply identically (every done download is
+      // a direct child of the JET download folder, which the
+      // native allowlist already accepts). The native callbacks
+      // (onNativeLibraryItemDeleted / onNativeLibraryItemRenamed)
+      // already update state.doneDownloads and re-render.
+      function closeDoneMenus() {
+        document.querySelectorAll('[data-done-menu-panel]').forEach((panel) => panel.classList.add('hidden'));
+      }
+      document.addEventListener('click', (e) => {
+        const menuBtn = e.target.closest('[data-done-menu]');
+        if (menuBtn) {
+          const panel = menuBtn.parentElement ? menuBtn.parentElement.querySelector('[data-done-menu-panel]') : null;
+          const wasOpen = panel && !panel.classList.contains('hidden');
+          closeDoneMenus();
+          if (panel && !wasOpen) panel.classList.remove('hidden');
+          return;
+        }
+        const renameBtn = e.target.closest('[data-done-rename]');
+        if (renameBtn) {
+          const path = renameBtn.dataset.doneRename;
+          closeDoneMenus();
+          if (path) openLibraryRenameModal(path, path.split('/').pop() || path);
+          return;
+        }
+        const deleteBtn = e.target.closest('[data-done-delete]');
+        if (deleteBtn) {
+          const path = deleteBtn.dataset.doneDelete;
+          closeDoneMenus();
+          if (path) openLibraryDeleteModal(path, path.split('/').pop() || path);
+          return;
+        }
+        if (!e.target.closest('[data-done-menu-panel]')) closeDoneMenus();
+      });
+      const scrollContainerForDoneMenu = $('scroll-container');
+      if (scrollContainerForDoneMenu) scrollContainerForDoneMenu.addEventListener('scroll', closeDoneMenus, { passive: true });
 
       // Official Release Channel in-app APK updater
       let pendingApkUpdateUrl = '';
