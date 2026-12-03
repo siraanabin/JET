@@ -1,8 +1,15 @@
 {
-  "versionCode": 421,
-  "versionName": "0.9.78",
-  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.78/app-universal-release.apk",
+  "versionCode": 422,
+  "versionName": "0.9.79",
+  "apkUrl": "https://github.com/siraanabin/JET/releases/download/v0.9.79/app-universal-release.apk",
   "changelog": [
+    "Bumped app version to 0.9.79 (versionCode 422)",
+    "YouTube: switching from one video to the next is smoother — the incoming video's own thumbnail covers the player while it loads instead of a black screen with the raw play button, the player gets a nudge to start, and the Download row (or its exact space) is in place as the title lands",
+    "YouTube: a download button no longer blinks on and off as it slides toward the top search bar — it now hides once and reappears once",
+    "YT Music's loading skeleton now matches its home page: mood chips, a section heading, song rows with a download placeholder on each, and an artist-circles row",
+    "YouTube's loading skeleton: the download-button placeholder is now a full-size circle in a clearly visible tone, anchored exactly where the real button lands",
+    "Library: the sideways tab swipe is lighter — a normal drag or a moderate flick changes tabs now, matching the Home tabs' pull (the Home pager itself is untouched)",
+    "Library: the fast-scroll bar on the right now travels only from just below the filter tabs to just above the bottom bar",
     "Bumped app version to 0.9.78 (versionCode 421)",
     "Library: swipe sideways on the grid to move between ALL, VIDEO, AUDIO and ALBUM, with the same firm swipe as the Home tabs",
     "Watch page: the Download pill now wears the same orange as the download icon instead of the bright yellow",

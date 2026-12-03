@@ -290,6 +290,10 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART1 = """
     function rectsOverlap(a, b) {
       return a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right;
     }
+    var ZONE_BAND_PX = 26;
+    function zoneExpanded(r, band) {
+      return { top: r.top - band, bottom: r.bottom + band, left: r.left - band, right: r.right + band };
+    }
     function syncItemButtonVisibility() {
       // A related item that scrolls UNDER the sticky player keeps
       // its button in the item's stacking context, which paints
@@ -316,21 +320,80 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART1 = """
       //     background, so a button sliding under it between two
       //     script frames is occluded by the bar itself rather
       //     than painted over it.
+      //
+      // Item 2 (v0.9.79): the plain rect test BLINKED at the top
+      // bar. The mechanism, reproduced on the real page (143
+      // visibility flips in ~2.4s of boundary hover): the moment
+      // a button is display:none its rect collapses to a zero box
+      // at the page origin, the old test read that as "clear of
+      // the zone" and showed it again; shown, its real rect
+      // overlapped the bar once more and it hid — a hide/show
+      // loop at frame rate for as long as the button sat in the
+      // zone. Three stabilisers, per-button state on the element:
+      //  - a button that is currently hidden is judged by its
+      //    ITEM's rect, never its own: the renderer is never
+      //    display:none, so its geometry stays truthful, and the
+      //    button can only return once the whole item is clear;
+      //  - hysteresis: reappearing requires clearing the zone
+      //    EXPANDED by ZONE_BAND_PX, so hovering on the boundary
+      //    cannot re-trigger either state;
+      //  - a stable-frame rule: a state change must be requested
+      //    on two consecutive syncs before it is applied, so a
+      //    single-frame measurement wobble can never flip a
+      //    button either way.
       var pr = playerRect();
       var hr = topBarRect();
-      var hasZone = !!(pr || hr);
+      var zones = [];
+      if (pr) zones.push(pr);
+      if (hr) zones.push(hr);
       var btns = document.querySelectorAll('.jet-dl-btn');
       for (var i = 0; i < btns.length; i++) {
         var b = btns[i];
-        var hide = false;
-        if (hasZone) {
-          try {
-            var r = b.getBoundingClientRect();
-            hide = (pr && rectsOverlap(r, pr)) || (hr && rectsOverlap(r, hr)) || false;
-          } catch (e) {}
+        var hidden = b.__jetZoneHidden === true;
+        var want = hidden;
+        if (!zones.length) {
+          want = false;
+        } else if (!hidden) {
+          var r = null;
+          try { r = b.getBoundingClientRect(); } catch (e) {}
+          if (r) {
+            want = false;
+            for (var z = 0; z < zones.length; z++) {
+              if (rectsOverlap(r, zones[z])) { want = true; break; }
+            }
+          }
+        } else {
+          var host = null;
+          try { host = b.closest ? b.closest(ITEM_SELECTOR) : null; } catch (e) {}
+          var hostRect = null;
+          try { hostRect = (host || b).getBoundingClientRect(); } catch (e) {}
+          if (hostRect && hostRect.height > 0) {
+            want = true;
+            var clear = true;
+            for (var z2 = 0; z2 < zones.length; z2++) {
+              if (rectsOverlap(hostRect, zoneExpanded(zones[z2], ZONE_BAND_PX))) { clear = false; break; }
+            }
+            if (clear) want = false;
+          } else {
+            // No measurable host (a recycled node): fail visible
+            // rather than stranding the button hidden.
+            want = false;
+          }
         }
-        var want = hide ? 'none' : '';
-        if (b.style.display !== want) b.style.display = want;
+        if (want === hidden) {
+          b.__jetZonePend = null;
+          b.__jetZonePendN = 0;
+        } else {
+          if (b.__jetZonePend === want) b.__jetZonePendN = (b.__jetZonePendN || 0) + 1;
+          else { b.__jetZonePend = want; b.__jetZonePendN = 1; }
+          if (b.__jetZonePendN >= 2) {
+            b.__jetZoneHidden = want;
+            b.__jetZonePend = null;
+            b.__jetZonePendN = 0;
+            var disp = want ? 'none' : '';
+            if (b.style.display !== disp) b.style.display = disp;
+          }
+        }
       }
     }
     // Item 4 (v0.9.74): the old 120ms setTimeout throttle let item
@@ -830,6 +893,22 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
         if (placedBelowPlayer(row, pb, checksOn) && !(cs && isDescendantOf(row, cs))) return true;
         if (row.parentNode) row.parentNode.removeChild(row);
       }
+      // Reserved-space step (Item 1, v0.9.79): the metadata
+      // section is already in the DOM but its channel/actions
+      // block has not rendered yet, so the primary spot cannot
+      // be computed. Park the row as the section's last child:
+      // its exact in-flow space then exists from the moment the
+      // title block lands, instead of the row popping in late
+      // and shoving the page down. decorateWatch's self-heal
+      // relocates it to the boundary as soon as the actions
+      // block appears.
+      var metaSection = firstBelowPlayer(WATCH_META_SELECTORS, pb, checksOn);
+      if (metaSection) {
+        metaSection.appendChild(row);
+        var csx = commentsSectionBelowPlayer(pb, checksOn);
+        if (placedBelowPlayer(row, pb, checksOn) && !(csx && isDescendantOf(row, csx))) return true;
+        if (row.parentNode) row.parentNode.removeChild(row);
+      }
       // Fallback: directly above the whole Comments block (never
       // inside its card) — player, title/channel/actions, the
       // Download row, then Comments, then related videos.
@@ -1017,6 +1096,117 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
       var existing = document.getElementById(id);
       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
     }
+    // ---- Watch transition cover + fast row passes (Item 1, v0.9.79) ----
+    // His frame sequence of a video-to-video tap: (1) the whole
+    // page flashes BLACK, (2) the player sits on the raw default
+    // play glyph (the bare video element's paused overlay) with
+    // black below it, (3) the title lands but the Download row is
+    // not there yet, (4) the row pops in, (5) playback starts.
+    // Two countermeasures:
+    //  - the cover: the incoming video's own thumbnail, parked
+    //    over the player rect from the moment of navigation until
+    //    playback actually starts, so stages (1)-(2) read as a
+    //    normal app loading the next video instead of a broken
+    //    black player. It is pointer-events:none (taps reach the
+    //    player through it), tracks the player rect every frame,
+    //    fades out on the first playing frame, and removes itself
+    //    after 6s no matter what. While it waits, a paused video
+    //    that already has data gets a play() nudge (muted
+    //    autoplay is what the page itself intends; a rejection
+    //    just leaves the cover up).
+    //  - fast row passes: the regular decorate pass is debounced
+    //    400ms, which is exactly why the row popped in after the
+    //    title. After a watch navigation, a short burst of extra
+    //    decorateWatch attempts places the row (or, via the
+    //    reserved-space step in placeWatchRow, its exact space)
+    //    within ~100ms of the metadata section appearing.
+    var JET_COVER_CSS = '#jet-player-cover{position:fixed;z-index:1000001;background:#0b0b0b;pointer-events:none;opacity:1;transition:opacity 160ms ease;}#jet-player-cover img{width:100%;height:100%;object-fit:cover;display:block;border:none;}#jet-player-cover .jet-cover-spin{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid rgba(255,255,255,0.25);border-top-color:rgba(255,255,255,0.9);animation:jetCoverSpin 0.9s linear infinite;}@keyframes jetCoverSpin{to{transform:rotate(360deg)}}';
+    var jetCoverEl = null;
+    var jetCoverShownAt = 0;
+    var jetCoverDeadline = 0;
+    var jetCoverVideoEl = null;
+    function jetCoverRect() {
+      var el = document.querySelector('#player-container-id');
+      if (el) {
+        try {
+          var r = el.getBoundingClientRect();
+          if (r && r.width > 40 && r.height > 40) return r;
+        } catch (e) {}
+      }
+      var w = window.innerWidth || 360;
+      var h = Math.round(w * 9 / 16);
+      return { top: 0, left: 0, width: w, height: h, bottom: h, right: w };
+    }
+    function jetRemoveCover(fade) {
+      var el = jetCoverEl;
+      jetCoverEl = null;
+      jetCoverVideoEl = null;
+      if (!el) return;
+      if (fade) {
+        try { el.style.opacity = '0'; } catch (e) {}
+        setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+      } else if (el.parentNode) {
+        el.parentNode.removeChild(el);
+      }
+    }
+    function jetCoverTick() {
+      if (!jetCoverEl) return;
+      if (!jetIsWatch() || isMusic() || Date.now() > jetCoverDeadline) { jetRemoveCover(false); return; }
+      var r = jetCoverRect();
+      jetCoverEl.style.left = r.left + 'px';
+      jetCoverEl.style.top = r.top + 'px';
+      jetCoverEl.style.width = r.width + 'px';
+      jetCoverEl.style.height = r.height + 'px';
+      var v = document.querySelector('#movie_player video, video');
+      if (v) {
+        if (v !== jetCoverVideoEl) { jetCoverVideoEl = v; jetCoverEl.__jetNudged = false; }
+        // The first ~400ms the OLD video element can still be
+        // mid-teardown and report itself playing; only accept
+        // playback as the handoff after that grace window.
+        if (Date.now() - jetCoverShownAt > 400 && !v.paused && v.readyState >= 2) {
+          jetRemoveCover(true);
+          return;
+        }
+        if (v.paused && v.readyState >= 2 && !jetCoverEl.__jetNudged) {
+          jetCoverEl.__jetNudged = true;
+          try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+        }
+      }
+      requestAnimationFrame(jetCoverTick);
+    }
+    function jetShowCover() {
+      if (!jetIsWatch() || isMusic()) { jetRemoveCover(false); return; }
+      var id = videoIdFromHref(location.href);
+      if (!id) return;
+      jetRemoveCover(false);
+      try { assertStyle('jet-cover-style', JET_COVER_CSS); } catch (e) {}
+      var cover = document.createElement('div');
+      cover.id = 'jet-player-cover';
+      var img = document.createElement('img');
+      img.setAttribute('alt', '');
+      img.setAttribute('src', 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg');
+      img.addEventListener('error', function () { try { img.style.display = 'none'; } catch (e) {} });
+      cover.appendChild(img);
+      var spin = document.createElement('div');
+      spin.className = 'jet-cover-spin';
+      cover.appendChild(spin);
+      var r = jetCoverRect();
+      cover.style.left = r.left + 'px';
+      cover.style.top = r.top + 'px';
+      cover.style.width = r.width + 'px';
+      cover.style.height = r.height + 'px';
+      (document.body || document.documentElement).appendChild(cover);
+      jetCoverEl = cover;
+      jetCoverShownAt = Date.now();
+      jetCoverDeadline = Date.now() + 6000;
+      requestAnimationFrame(jetCoverTick);
+    }
+    function jetFastWatchPasses() {
+      var delays = [60, 180, 380, 700, 1200, 2000];
+      for (var i = 0; i < delays.length; i++) {
+        setTimeout(function () { try { decorateWatch(); } catch (e) {} }, delays[i]);
+      }
+    }
     // ---- SPA navigation tracking (v0.9.74) ----
     // On the real m.youtube app, yt-navigate-start / yt-navigate-
     // finish do NOT reach window listeners (verified against the
@@ -1061,6 +1251,13 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
       // then already in the head for every element the page is
       // about to paint. The debounced pass still re-asserts it.
       try { syncWatchHeader(); } catch (e) {}
+      // Item 1 (v0.9.79): cover the player handoff and place the
+      // Download row fast on watch navigations; drop the cover
+      // when the navigation leaves the watch page.
+      try {
+        if (isWatch) { jetShowCover(); jetFastWatchPasses(); }
+        else jetRemoveCover(false);
+      } catch (e) {}
       schedule();
     }
     function jetCheckUrl() {
@@ -1250,6 +1447,10 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
     function start() {
       try { decorate(); } catch (e) {}
       ensureObserver();
+      // Item 1 (v0.9.79): a document that loads straight onto a
+      // watch page gets the same covered handoff + fast row
+      // passes as an SPA navigation.
+      try { if (jetIsWatch()) { jetShowCover(); jetFastWatchPasses(); } } catch (e) {}
       jetReadyDeadline = Date.now() + 1500;
       setTimeout(jetMaybePaneReady, 60);
     }
@@ -3861,6 +4062,7 @@ v.pause();return false;
         private val skeletonRoot = FrameLayout(this@MainActivity)
         private val skeletonContent = LinearLayout(this@MainActivity)
         private val skeletonBlocks = mutableListOf<GradientDrawable>()
+        private val skeletonButtonBlocks = mutableListOf<GradientDrawable>()
         private val skeletonPulse = AlphaAnimation(0.55f, 1.0f).apply {
             duration = 900
             repeatMode = Animation.REVERSE
@@ -4079,6 +4281,45 @@ v.pause();return false;
             }
         }
 
+        private fun skeletonButtonColor(): Int {
+            // Item 4 (v0.9.79): in the divider tone the download
+            // placeholder was effectively invisible on device —
+            // #1E293B on #0F172A is a whisper of contrast, and at
+            // 40dp, further washed by the pulse animation, the
+            // circle simply did not read. The real button is the
+            // most saturated element on the item, so its
+            // placeholder takes a clearly stronger tone: the
+            // background blended a third of the way toward the
+            // theme's text colour — visible on every palette,
+            // light or dark.
+            val bg = chromeBg
+            val fg = chromeText
+            val f = 0.34f
+            return Color.rgb(
+                (Color.red(bg) + (Color.red(fg) - Color.red(bg)) * f).toInt(),
+                (Color.green(bg) + (Color.green(fg) - Color.green(bg)) * f).toInt(),
+                (Color.blue(bg) + (Color.blue(fg) - Color.blue(bg)) * f).toInt()
+            )
+        }
+
+        /**
+         * A download-button placeholder (item 4, v0.9.79): an oval
+         * in the stronger button tone. The caller owns the layout
+         * params — feed rows anchor it in a FrameLayout cell, list
+         * rows in the row's LinearLayout — so its placement never
+         * depends on weighted-flow measurement.
+         */
+        private fun skeletonButtonBlock(): View {
+            val drawable = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(skeletonButtonColor())
+            }
+            skeletonButtonBlocks.add(drawable)
+            return View(this@MainActivity).apply {
+                background = drawable
+            }
+        }
+
         /** Feed-style rows (YouTube / MORE): header row, then 16:9 thumb, avatar, two lines. */
         private fun buildFeedSkeleton() {
             val contentWidth = resources.displayMetrics.widthPixels - dp(24)
@@ -4109,8 +4350,17 @@ v.pause();return false;
             skeletonContent.addView(header)
             repeat(3) {
                 skeletonContent.addView(skeletonBlock(contentWidth, thumbHeight, dp(12)))
-                val meta = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
+                // Item 4 (v0.9.79): the meta area is a FrameLayout,
+                // not a weighted row. The v0.9.78 placeholder rode
+                // at the end of the weighted lines flow in the
+                // faintest divider tone and did not read on device
+                // at all. Now the avatar/lines row runs underneath
+                // with its right side reserved, and the placeholder
+                // is a full 44dp circle — the real button's exact
+                // size — anchored END|BOTTOM of the meta block,
+                // which is where the real button lands on the item
+                // (right:8 / bottom:8 of the whole item).
+                val meta = FrameLayout(this@MainActivity).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
@@ -4119,7 +4369,15 @@ v.pause();return false;
                         bottomMargin = dp(22)
                     }
                 }
-                meta.addView(skeletonBlock(dp(36), dp(36), 0, oval = true))
+                val metaRow = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 0, dp(60), 0)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                }
+                metaRow.addView(skeletonBlock(dp(36), dp(36), 0, oval = true))
                 val lines = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(
@@ -4132,26 +4390,72 @@ v.pause();return false;
                 val sub = skeletonBlock((contentWidth * 0.38f).toInt(), dp(10), dp(5))
                 (sub.layoutParams as LinearLayout.LayoutParams).topMargin = dp(7)
                 lines.addView(sub)
-                meta.addView(lines)
-                // Item 8 (v0.9.78): the real per-item download
-                // button (44dp, bottom-right of the item) gets a
-                // placeholder at the same anchor — bottom-right of
-                // the meta row — so it does not pop in separately
-                // when the feed replaces the skeleton.
-                val dlPlaceholder = skeletonBlock(dp(40), dp(40), 0, oval = true)
-                (dlPlaceholder.layoutParams as LinearLayout.LayoutParams).apply {
-                    marginStart = dp(8)
-                    gravity = Gravity.BOTTOM
+                metaRow.addView(lines)
+                meta.addView(metaRow)
+                val dlPlaceholder = skeletonButtonBlock()
+                dlPlaceholder.layoutParams = FrameLayout.LayoutParams(dp(44), dp(44)).apply {
+                    gravity = Gravity.END or Gravity.BOTTOM
+                    marginEnd = dp(2)
+                    bottomMargin = dp(2)
                 }
                 meta.addView(dlPlaceholder)
                 skeletonContent.addView(meta)
             }
         }
 
-        /** List-style rows (YT Music): small square thumb, two lines. */
+        /**
+         * List-style skeleton (YT Music), rebuilt in the real home
+         * page's mould (item 3, v0.9.79): the old version was nine
+         * identical rows, but the real page opens with a mood-chips
+         * row (Energise / Feel good / Relax / Commute), a "Song
+         * mixes" section heading, a handful of song rows — each
+         * carrying JET's download button at the right — and then
+         * an artist-circles shelf. The load visibly re-flowed when
+         * the page replaced the old skeleton; this one mirrors the
+         * structure so the swap is quiet. The paneReady-deferred
+         * hide for this pane is unchanged.
+         */
         private fun buildListSkeleton() {
-            val lineWidth = resources.displayMetrics.widthPixels - dp(24) - dp(52) - dp(12)
-            repeat(9) {
+            val contentWidth = resources.displayMetrics.widthPixels - dp(24)
+            // Mood chips row.
+            val chips = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(34)
+                ).apply { bottomMargin = dp(14) }
+            }
+            val chipWidths = intArrayOf(78, 88, 64, 92)
+            for (i in chipWidths.indices) {
+                val chip = skeletonBlock(dp(chipWidths[i]), dp(30), dp(15))
+                if (i > 0) (chip.layoutParams as LinearLayout.LayoutParams).marginStart = dp(8)
+                chips.addView(chip)
+            }
+            skeletonContent.addView(chips)
+            // Section heading row: section title + a right-aligned
+            // "Play all" hint, as on the real shelf header.
+            val heading = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(24)
+                ).apply { bottomMargin = dp(8) }
+            }
+            heading.addView(skeletonBlock(dp(118), dp(17), dp(5)))
+            val headingSpacer = View(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            }
+            heading.addView(headingSpacer)
+            heading.addView(skeletonBlock(dp(46), dp(12), dp(6)))
+            skeletonContent.addView(heading)
+            // Song rows: square thumb, two lines, the download
+            // placeholder, and a slim kebab hint at the far right —
+            // the real rows carry JET's compact button just left
+            // of the item's own menu.
+            val lineWidth = contentWidth - dp(52) - dp(12) - dp(10) - dp(36) - dp(10) - dp(8)
+            repeat(4) {
                 val row = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -4164,8 +4468,9 @@ v.pause();return false;
                 val lines = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f
                     ).apply { marginStart = dp(12) }
                 }
                 lines.addView(skeletonBlock((lineWidth * 0.66f).toInt(), dp(12), dp(6)))
@@ -4173,8 +4478,48 @@ v.pause();return false;
                 (sub.layoutParams as LinearLayout.LayoutParams).topMargin = dp(7)
                 lines.addView(sub)
                 row.addView(lines)
+                val dlPlaceholder = skeletonButtonBlock()
+                dlPlaceholder.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                    marginStart = dp(10)
+                }
+                row.addView(dlPlaceholder)
+                val kebab = skeletonBlock(dp(8), dp(22), dp(4))
+                (kebab.layoutParams as LinearLayout.LayoutParams).marginStart = dp(10)
+                row.addView(kebab)
                 skeletonContent.addView(row)
             }
+            // Artist shelf: a heading, then circles with a label
+            // line under each.
+            val artistHeading = skeletonBlock(dp(168), dp(15), dp(5))
+            (artistHeading.layoutParams as LinearLayout.LayoutParams).apply {
+                topMargin = dp(18)
+                bottomMargin = dp(12)
+            }
+            skeletonContent.addView(artistHeading)
+            val artists = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            repeat(5) {
+                val col = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f
+                    )
+                }
+                col.addView(skeletonBlock(dp(58), dp(58), 0, oval = true))
+                val label = skeletonBlock(dp(42), dp(9), dp(4))
+                (label.layoutParams as LinearLayout.LayoutParams).topMargin = dp(7)
+                col.addView(label)
+                artists.addView(col)
+            }
+            skeletonContent.addView(artists)
         }
 
         /**
@@ -4210,6 +4555,8 @@ v.pause();return false;
             skeletonRoot.setBackgroundColor(chromeBg)
             val blockColor = skeletonBlockColor()
             for (drawable in skeletonBlocks) drawable.setColor(blockColor)
+            val buttonColor = skeletonButtonColor()
+            for (drawable in skeletonButtonBlocks) drawable.setColor(buttonColor)
         }
     }
 
