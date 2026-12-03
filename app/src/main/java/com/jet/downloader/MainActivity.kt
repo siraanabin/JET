@@ -155,7 +155,7 @@ import java.util.concurrent.atomic.AtomicLong
 // SnapTube-style yellow Download button under the watch-page title,
 // pivot-bar hiding and watch-header hiding. It must never contain a
 // '$' (Kotlin raw-string interpolation hazard).
-private const val INJECT_DOWNLOAD_BUTTONS_JS = """
+private const val INJECT_DOWNLOAD_BUTTONS_JS_PART1 = """
 (function () {
   try {
     if (window.__jetDlInstalled) return;
@@ -646,7 +646,9 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
         openWatchMenuEl = null;
       }
     }
-    function buildWatchMenu(row) {
+"""
+
+private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchMenu(row) {
       // Small popup under the row (DOM APIs only — Trusted Types).
       // Fixed light card with dark text so it reads on both the
       // light and dark page themes.
@@ -1302,6 +1304,15 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS = """
   } catch (e) {}
 })();
 """
+
+// v0.9.77: the injected script outgrew the JVM's 65,535-byte
+// per-constant UTF-8 limit (67,183 bytes as one string — the ASM
+// writer threw "UTF8 string too large" and the release build
+// failed), so it is stored in two halves. Their concatenation is
+// a compile-time constant, byte-identical to the single string
+// it replaces; call sites keep using INJECT_DOWNLOAD_BUTTONS_JS.
+private const val INJECT_DOWNLOAD_BUTTONS_JS =
+    INJECT_DOWNLOAD_BUTTONS_JS_PART1 + INJECT_DOWNLOAD_BUTTONS_JS_PART2
 
 private const val BROWSER_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
@@ -5253,7 +5264,6 @@ v.pause();return false;
 
     inner class JetNativeBridge {
 
-        @JavascriptInterface
         /**
          * Item 5 (v0.9.77): the UI WebView pushes the ACTIVE app
          * theme's own bar colours (read from its CSS variables:
@@ -5292,6 +5302,7 @@ v.pause();return false;
             }
         }
 
+        @JavascriptInterface
         fun setThemeMode(mode: String) {
             val selectedMode = mode.trim().lowercase(Locale.ROOT)
             if (selectedMode !in setOf(
