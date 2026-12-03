@@ -51,6 +51,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AlphaAnimation
 import android.view.animation.Animation
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.ConsoleMessage
@@ -289,7 +290,7 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART1 = """
     function rectsOverlap(a, b) {
       return a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right;
     }
-    function syncItemButtonVisibility(hideAllWhileScrolling) {
+    function syncItemButtonVisibility() {
       // A related item that scrolls UNDER the sticky player keeps
       // its button in the item's stacking context, which paints
       // above the player — the button appears to float on top of
@@ -297,29 +298,24 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART1 = """
       // the player container's rect; it reappears once scrolled
       // clear. On pages without a player nothing is hidden.
       //
-      // Item 4 (v0.9.74), second layer: while a scroll is ACTIVE
-      // on a watch page, per-frame rect checks still lost frames —
-      // a fast fling moves an item further than the player is tall
-      // between two frames, so a button could be painted inside
-      // the player area in a frame where its last measured rect
-      // was still below it. So during active scrolling ALL item
-      // buttons hide (they are untappable mid-fling anyway); the
-      // settle sync below restores the precise per-button state
-      // the moment scrolling stops. Third layer: WATCH_HEADER_CSS
-      // raises the player container's z-index above any item
-      // button, so even the first painted frame of a fling —
-      // before any script can react — paints the button UNDER
-      // the video. Measured on the real page with all three
-      // layers: 0 visibly-overlapping buttons in 200+ frames of
-      // fast scroll bursts (was 82/200 with the original code).
-      //
-      // Item 1 (v0.9.77): the same three layers now also guard the
-      // sticky top bar (topBarRect): per-rect hiding at rest, hide-
-      // all while a scroll is active on any page with a visible
-      // zone, and the buttons' own z-index dropped from 999 to 3 —
-      // below the top bar's z-index 4 — so where no intermediate
-      // stacking context isolates the item, the bar wins the paint
-      // order even in a frame the script has not seen yet.
+      // Item 4 (v0.9.74) added a second layer — hide ALL buttons
+      // while a scroll is active — because per-frame rect checks
+      // lost frames on watch pages, and Item 1 (v0.9.77) extended
+      // the same layers to the sticky top bar. Item 7 (v0.9.78)
+      // REMOVES the hide-all layer on the user's order: on the
+      // feed the buttons vanished for every scroll and popped back
+      // on stop, which he experiences as flicker. Protection is
+      // now exactly two layers:
+      //  1. this per-frame rect sync (it runs on every animation
+      //     frame while scrolling is active, see scheduleVisSync),
+      //     hiding only the buttons actually entering a zone;
+      //  2. paint order — WATCH_HEADER_CSS raises the player
+      //     container's z-index (999999) above any item button,
+      //     and the buttons' own z-index is 3, below the top bar's
+      //     z-index 4: the bar is position:fixed with a solid
+      //     background, so a button sliding under it between two
+      //     script frames is occluded by the bar itself rather
+      //     than painted over it.
       var pr = playerRect();
       var hr = topBarRect();
       var hasZone = !!(pr || hr);
@@ -328,13 +324,10 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART1 = """
         var b = btns[i];
         var hide = false;
         if (hasZone) {
-          if (hideAllWhileScrolling) hide = true;
-          else {
-            try {
-              var r = b.getBoundingClientRect();
-              hide = (pr && rectsOverlap(r, pr)) || (hr && rectsOverlap(r, hr)) || false;
-            } catch (e) {}
-          }
+          try {
+            var r = b.getBoundingClientRect();
+            hide = (pr && rectsOverlap(r, pr)) || (hr && rectsOverlap(r, hr)) || false;
+          } catch (e) {}
         }
         var want = hide ? 'none' : '';
         if (b.style.display !== want) b.style.display = want;
@@ -345,8 +338,8 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART1 = """
     // measured on the real page, 41% of sampled frames had a
     // visible button overlapping the player mid-fling. The sync
     // now runs on every animation frame while scrolling is active
-    // (in hide-all mode, see above) and settles with a final
-    // precise sync shortly after the last scroll event.
+    // and settles with a final precise sync shortly after the last
+    // scroll event.
     var visSyncActive = false;
     var visSyncLastScrollAt = 0;
     function scheduleVisSync() {
@@ -356,12 +349,12 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART1 = """
       visSyncActive = true;
       var step = function () {
         var scrolling = Date.now() - visSyncLastScrollAt < 180;
-        try { syncItemButtonVisibility(scrolling); } catch (e) {}
+        try { syncItemButtonVisibility(); } catch (e) {}
         if (scrolling) {
           requestAnimationFrame(step);
         } else {
           visSyncActive = false;
-          try { syncItemButtonVisibility(false); } catch (e) {}
+          try { syncItemButtonVisibility(); } catch (e) {}
         }
       };
       requestAnimationFrame(step);
@@ -695,7 +688,7 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
       el.addEventListener('pointerdown', function (ev) { try { ev.stopPropagation(); } catch (e) {} }, true);
     }
     function makeWatchRow() {
-      // SnapTube-style row: a flexible yellow Download pill, then
+      // SnapTube-style row: a flexible Download pill, then
       // circular headphone (listen to the audio) and more-options
       // buttons. The row anchors the more-menu popup.
       var row = document.createElement('div');
@@ -706,7 +699,10 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
       btn.id = 'jet-watch-dl';
       btn.textContent = 'Download';
       btn.setAttribute('aria-label', 'Download this video with JET');
-      btn.style.cssText = 'flex:1 1 auto;min-width:0;height:48px;border-radius:999px;border:none;background:#FFD60A;color:#000;font-weight:700;font-size:16px;text-align:center;cursor:pointer;padding:0;';
+      // Item 2 (v0.9.78): the SnapTube yellow (#FFD60A) hurt the
+      // user's eyes; the pill now wears the same orange as his
+      // per-item download icon (#FF7A1A, the DL_ICON artwork).
+      btn.style.cssText = 'flex:1 1 auto;min-width:0;height:48px;border-radius:999px;border:none;background:#FF7A1A;color:#000;font-weight:700;font-size:16px;text-align:center;cursor:pointer;padding:0;';
       wireWatchClick(btn, false);
       row.appendChild(btn);
       var audio = document.createElement('button');
@@ -1001,6 +997,13 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
         else removeStyle('jet-music-nav-style');
       } catch (e) {}
     }
+    // Item 3 (v0.9.78): YouTube's "Open App" banner is never
+    // wanted inside JET, on any page — keep it hidden permanently
+    // instead of only while WATCH_HEADER_CSS happens to be up on
+    // watch pages, so it cannot show in the first painted frames
+    // of a navigation either.
+    var BANNER_CSS = 'ytm-app-banner,[data-app-banner],.app-banner{display:none !important}';
+    function syncAppBanner() { assertStyle('jet-banner-style', BANNER_CSS); }
     function assertStyle(id, css) {
       var existing = document.getElementById(id);
       if (existing && existing.textContent === css) return;
@@ -1045,6 +1048,19 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
       }
       jetLastWasWatch = isWatch;
       jetDefaultsVideoKey = null;
+      // Item 3 (v0.9.78): the watch-header CSS used to wait for
+      // the debounced decorate pass (400ms) — long enough for a
+      // freshly navigated watch page to paint its raw header and
+      // "Open App" banner over a black player for a beat. (The
+      // YT Music load flash was fixed in v0.9.77; this YouTube SPA
+      // flash was not, because no skeleton covers SPA navigations.)
+      // This funnel runs synchronously inside the wrapped
+      // pushState / replaceState call — after the URL changes but
+      // before the router renders the new page — so apply (or
+      // remove) the header CSS right here: the style element is
+      // then already in the head for every element the page is
+      // about to paint. The debounced pass still re-asserts it.
+      try { syncWatchHeader(); } catch (e) {}
       schedule();
     }
     function jetCheckUrl() {
@@ -1180,7 +1196,7 @@ private const val INJECT_DOWNLOAD_BUTTONS_JS_PART2 = """    function buildWatchM
         header.parentNode.insertBefore(btn, header.nextSibling);
       } catch (e) {}
     }
-    function decorate() { ensureObserver(); hidePivotBar(); syncWatchHeader(); syncFeedChips(); syncMusicNav(); decorateItems(); decorateWatch(); decoratePlaylistPage(); syncItemButtonVisibility(); jetApplyPlaybackDefaults(); }
+    function decorate() { ensureObserver(); hidePivotBar(); syncAppBanner(); syncWatchHeader(); syncFeedChips(); syncMusicNav(); decorateItems(); decorateWatch(); decoratePlaylistPage(); syncItemButtonVisibility(); jetApplyPlaybackDefaults(); }
     var pending = false;
     function schedule() {
       if (pending) return;
@@ -3989,7 +4005,19 @@ v.pause();return false;
             badge.translationY = dp(8).toFloat()
             arrow.visibility = View.GONE
             spinner.visibility = View.VISIBLE
-            webView.reload()
+            // Item 10 (v0.9.78): a pull-to-refresh inside the
+            // YouTube or YT Music pane goes home to that service's
+            // main page instead of reloading whatever page the user
+            // is on (a watch page, search results...). It is a
+            // genuine full load, so onPageStarted shows the
+            // skeleton exactly as for any other navigation, and the
+            // fresh document's paneReady signal hides it again.
+            // The MORE pane keeps the plain reload.
+            when (paneIndex) {
+                PAGER_TAB_YOUTUBE -> webView.loadUrl("https://m.youtube.com/")
+                PAGER_TAB_YT_MUSIC -> webView.loadUrl("https://music.youtube.com/")
+                else -> webView.reload()
+            }
         }
 
         /** Called by the pane's WebViewClient when a load settles. */
@@ -4051,10 +4079,34 @@ v.pause();return false;
             }
         }
 
-        /** Feed-style rows (YouTube / MORE): 16:9 thumb, avatar, two lines. */
+        /** Feed-style rows (YouTube / MORE): header row, then 16:9 thumb, avatar, two lines. */
         private fun buildFeedSkeleton() {
             val contentWidth = resources.displayMetrics.widthPixels - dp(24)
             val thumbHeight = contentWidth * 9 / 16
+            // Item 5 (v0.9.78): the real feed opens with the site's
+            // own header (YouTube logo + search), ~48dp tall; the
+            // old skeleton went straight to video rows, so the
+            // header popped in with a layout jump when the load
+            // finished. Mirror it: logo blocks at the left, a
+            // search circle at the right, same footprint.
+            val header = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(48)
+                ).apply { bottomMargin = dp(6) }
+            }
+            header.addView(skeletonBlock(dp(30), dp(21), dp(6)))
+            val wordmark = skeletonBlock(dp(62), dp(15), dp(4))
+            (wordmark.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
+            header.addView(wordmark)
+            val headerSpacer = View(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            }
+            header.addView(headerSpacer)
+            header.addView(skeletonBlock(dp(26), dp(26), 0, oval = true))
+            skeletonContent.addView(header)
             repeat(3) {
                 skeletonContent.addView(skeletonBlock(contentWidth, thumbHeight, dp(12)))
                 val meta = LinearLayout(this@MainActivity).apply {
@@ -4071,8 +4123,9 @@ v.pause();return false;
                 val lines = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f
                     ).apply { marginStart = dp(10) }
                 }
                 lines.addView(skeletonBlock((contentWidth * 0.62f).toInt(), dp(12), dp(6)))
@@ -4080,6 +4133,17 @@ v.pause();return false;
                 (sub.layoutParams as LinearLayout.LayoutParams).topMargin = dp(7)
                 lines.addView(sub)
                 meta.addView(lines)
+                // Item 8 (v0.9.78): the real per-item download
+                // button (44dp, bottom-right of the item) gets a
+                // placeholder at the same anchor — bottom-right of
+                // the meta row — so it does not pop in separately
+                // when the feed replaces the skeleton.
+                val dlPlaceholder = skeletonBlock(dp(40), dp(40), 0, oval = true)
+                (dlPlaceholder.layoutParams as LinearLayout.LayoutParams).apply {
+                    marginStart = dp(8)
+                    gravity = Gravity.BOTTOM
+                }
+                meta.addView(dlPlaceholder)
                 skeletonContent.addView(meta)
             }
         }
@@ -8412,7 +8476,15 @@ private class PanePagerView(context: Context) : ViewGroup(context) {
     var currentPage: Int = 0
         private set
 
-    private val scroller = OverScroller(context)
+    // v0.9.78 (items 4+6): the settle runs on a quartic ease-out
+    // (DecelerateInterpolator factor 2) instead of the default
+    // viscous curve, whose soft start and floating stop read as
+    // "weightless" (একদম হালকা) to the user. The ease-out starts
+    // firm and lands grounded; together with goToPage's longer
+    // durations below, the slide has real heft. This scroller is
+    // only ever driven by startScroll (never fling()), so the
+    // interpolator shapes settles and tab glides only.
+    private val scroller = OverScroller(context, DecelerateInterpolator(2f))
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var velocityTracker: VelocityTracker? = null
     private var downX = 0f
@@ -8495,7 +8567,11 @@ private class PanePagerView(context: Context) : ViewGroup(context) {
             return
         }
         val distance = kotlin.math.abs(targetX - scrollX)
-        val duration = (320f * distance / width).toInt().coerceIn(140, 480)
+        // v0.9.78 (item 6): a longer, heavier settle — a full-pane
+        // slide takes ~430ms (was ~320ms) and even a short snap-back
+        // keeps a 240ms floor (was 140ms), so the pane lands with
+        // weight instead of skating to a stop.
+        val duration = (430f * distance / width).toInt().coerceIn(240, 620)
         scroller.startScroll(scrollX, 0, targetX - scrollX, 0, duration)
         postInvalidateOnAnimation()
     }
@@ -8592,18 +8668,20 @@ private class PanePagerView(context: Context) : ViewGroup(context) {
                 dragging = false
                 val w = if (width > 0) width else 1
                 val offset = scrollX - dragStartPage * w
-                // Switching panes must feel deliberate (v0.9.72): a
-                // light slide no longer flips the tab. The drag has
-                // to cover ~40% of the pane width, or end in a firm
-                // fling (>= 1100 px/s) whose direction AGREES with
-                // the drag — a fling back against the drag falls
-                // through to the distance rule instead of flipping.
+                // Switching panes must feel deliberate. v0.9.72 set
+                // the bar at ~40% of the pane width or a >= 1100 px/s
+                // fling; on-device the user still flipped panes with
+                // a light swipe, so v0.9.78 (item 4) raises it to
+                // HALF the pane width, or a hard >= 1700 px/s fling
+                // whose direction AGREES with the drag — a fling back
+                // against the drag falls through to the distance
+                // rule instead of flipping. Anything less snaps back.
                 var target = dragStartPage
                 when {
-                    velocityX < -1100f && offset >= 0 -> target = dragStartPage + 1
-                    velocityX > 1100f && offset <= 0 -> target = dragStartPage - 1
-                    offset > w * 0.40f -> target = dragStartPage + 1
-                    offset < -w * 0.40f -> target = dragStartPage - 1
+                    velocityX < -1700f && offset >= 0 -> target = dragStartPage + 1
+                    velocityX > 1700f && offset <= 0 -> target = dragStartPage - 1
+                    offset > w * 0.50f -> target = dragStartPage + 1
+                    offset < -w * 0.50f -> target = dragStartPage - 1
                 }
                 goToPage(target.coerceIn(0, maxPage), animate = true)
                 return true
